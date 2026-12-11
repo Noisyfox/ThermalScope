@@ -7,8 +7,10 @@ import android.os.Build
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import androidx.annotation.StringRes
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.thermalscope.app.R
 import com.thermalscope.app.protocol.ConnectionState
 import com.thermalscope.app.protocol.DemoThermalSource
 import com.thermalscope.app.protocol.MagnityUsbDriver
@@ -55,6 +57,7 @@ data class ThermalUiState(
     val isPaused: Boolean = false,
     val isFfcRunning: Boolean = false,
     val autoFfcMinutes: Int = 0, // 0=关闭, 3=每3分钟, 5=每5分钟
+    val language: AppLanguage = AppLanguage.SYSTEM,
     val palette: ThermalPalette = ThermalPalette.IRON_BOW,
     val unit: TemperatureUnit = TemperatureUnit.CELSIUS,
     val correction: CorrectionParams = CorrectionParams(),
@@ -89,7 +92,8 @@ class ThermalViewModel(application: Application) : AndroidViewModel(application)
             alarm = prefs.loadAlarm(),
             showMaxMinTrace = prefs.loadShowMaxMin(),
             showCenterCross = prefs.loadShowCenter(),
-            autoFfcMinutes = prefs.loadAutoFfcMinutes()
+            autoFfcMinutes = prefs.loadAutoFfcMinutes(),
+            language = AppLanguage.fromCode(prefs.loadLanguageCode())
         )
     )
     val uiState: StateFlow<ThermalUiState> = _uiState.asStateFlow()
@@ -173,6 +177,20 @@ class ThermalViewModel(application: Application) : AndroidViewModel(application)
         restartAutoFfcTimer()
     }
 
+    fun setLanguage(language: AppLanguage) {
+        prefs.saveLanguageCode(language.code)
+        _uiState.update { it.copy(language = language) }
+    }
+
+    private fun appStr(@StringRes id: Int, vararg args: Any): String {
+        val ctx = getApplication<Application>().localizedContext(_uiState.value.language)
+        return if (args.isEmpty()) ctx.getString(id) else ctx.getString(id, *args)
+    }
+
+    fun showBannerRes(@StringRes id: Int, vararg args: Any) {
+        showBanner(appStr(id, *args))
+    }
+
     fun onUsbDeviceReady(device: UsbDevice) {
         stopDemoMode()
         driver.connect(device)
@@ -180,9 +198,9 @@ class ThermalViewModel(application: Application) : AndroidViewModel(application)
 
     fun onUsbDetached(device: UsbDevice) {
         if (driver.isSupportedDevice(device)) {
-            driver.log("检测到 USB 设备拔出: ${device.deviceName}")
+            driver.log("USB detached: ${device.deviceName}")
             driver.disconnect()
-            showBanner("热成像摄像头已拔出")
+            showBannerRes(R.string.msg_usb_detached)
         }
     }
 
@@ -288,11 +306,11 @@ class ThermalViewModel(application: Application) : AndroidViewModel(application)
 
     fun triggerFfc() {
         if (_uiState.value.isDemoMode) {
-            showBanner("模拟模式：快门校准完成")
+            showBannerRes(R.string.msg_demo_ffc_done)
             return
         }
         driver.triggerFfc()
-        showBanner("正在执行快门 FFC 校准...")
+        showBannerRes(R.string.msg_ffc_running)
     }
 
     fun setPalette(palette: ThermalPalette) {
@@ -422,7 +440,7 @@ class ThermalViewModel(application: Application) : AndroidViewModel(application)
         val st = _uiState.value
         val frame = st.renderedFrame
         if (frame == null) {
-            showBanner("当前无画面可保存")
+            showBannerRes(R.string.msg_no_frame)
             return
         }
         // 触发相机快门白闪动效
@@ -437,10 +455,10 @@ class ThermalViewModel(application: Application) : AndroidViewModel(application)
                 emissivity = st.correction.emissivity
             )
             if (uri != null) {
-                showBanner("已保存至系统相册 Pictures/ThermalScope")
+                showBannerRes(R.string.msg_saved_ok)
                 refreshGallery()
             } else {
-                showBanner("保存失败，请重试")
+                showBannerRes(R.string.msg_save_failed)
             }
         }
     }
@@ -457,14 +475,14 @@ class ThermalViewModel(application: Application) : AndroidViewModel(application)
             when (val res = ThermalMediaStore.deletePhoto(getApplication(), photo.uri)) {
                 ThermalMediaStore.DeleteResult.Deleted -> {
                     _uiState.update { st -> st.copy(galleryPhotos = st.galleryPhotos.filterNot { it.id == photo.id }) }
-                    showBanner("已删除 ${photo.name}")
+                    showBannerRes(R.string.msg_deleted_ok, photo.name)
                     refreshGallery()
                 }
                 is ThermalMediaStore.DeleteResult.NeedsUserApproval -> {
                     onNeedsApproval(res.intentSender)
                 }
                 ThermalMediaStore.DeleteResult.Failed -> {
-                    showBanner("删除失败，请重试")
+                    showBannerRes(R.string.msg_delete_failed)
                     refreshGallery()
                 }
             }

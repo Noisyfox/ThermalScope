@@ -23,12 +23,16 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.thermalscope.app.ui.AppScreen
+import com.thermalscope.app.ui.LocalLocalizedContext
 import com.thermalscope.app.ui.ThermalViewModel
+import com.thermalscope.app.ui.localizedContext
 import com.thermalscope.app.ui.screens.GalleryScreen
 import com.thermalscope.app.ui.screens.LiveThermalScreen
 import com.thermalscope.app.ui.theme.ThermalBg
@@ -59,8 +63,8 @@ class MainActivity : ComponentActivity() {
                     if (granted && device != null) {
                         viewModel.onUsbDeviceReady(device)
                     } else {
-                        viewModel.driver.log("用户拒绝了 USB 访问权限")
-                        viewModel.showBanner("未授予 USB 权限，无法连接热成像摄像头")
+                        viewModel.driver.log("USB permission denied by user")
+                        viewModel.showBannerRes(R.string.msg_usb_permission_denied)
                     }
                 }
                 UsbManager.ACTION_USB_DEVICE_ATTACHED -> {
@@ -96,33 +100,38 @@ class MainActivity : ComponentActivity() {
                     contentColor = ThermalTextPrimary
                 ) {
                     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-                    AnimatedContent(
-                        targetState = uiState.currentScreen,
-                        transitionSpec = {
-                            if (targetState == AppScreen.GALLERY) {
-                                (slideInHorizontally { it / 4 } + fadeIn()) togetherWith
-                                    (slideOutHorizontally { -it / 4 } + fadeOut())
-                            } else {
-                                (slideInHorizontally { -it / 4 } + fadeIn()) togetherWith
-                                    (slideOutHorizontally { it / 4 } + fadeOut())
+                    val localizedCtx = remember(uiState.language) {
+                        this@MainActivity.localizedContext(uiState.language)
+                    }
+                    CompositionLocalProvider(LocalLocalizedContext provides localizedCtx) {
+                        AnimatedContent(
+                            targetState = uiState.currentScreen,
+                            transitionSpec = {
+                                if (targetState == AppScreen.GALLERY) {
+                                    (slideInHorizontally { it / 4 } + fadeIn()) togetherWith
+                                        (slideOutHorizontally { -it / 4 } + fadeOut())
+                                } else {
+                                    (slideInHorizontally { -it / 4 } + fadeIn()) togetherWith
+                                        (slideOutHorizontally { it / 4 } + fadeOut())
+                                }
+                            },
+                            label = "screen_transition"
+                        ) { screen ->
+                            when (screen) {
+                                AppScreen.LIVE -> LiveThermalScreen(
+                                    uiState = uiState,
+                                    viewModel = viewModel,
+                                    onScanUsb = { scanAndConnectUsb(silentIfNone = false) }
+                                )
+                                AppScreen.GALLERY -> GalleryScreen(
+                                    photos = uiState.galleryPhotos,
+                                    onBack = { viewModel.navigateTo(AppScreen.LIVE) },
+                                    onDelete = { photo, onNeedsApproval ->
+                                        viewModel.deletePhoto(photo, onNeedsApproval)
+                                    },
+                                    onRefresh = viewModel::refreshGallery
+                                )
                             }
-                        },
-                        label = "screen_transition"
-                    ) { screen ->
-                        when (screen) {
-                            AppScreen.LIVE -> LiveThermalScreen(
-                                uiState = uiState,
-                                viewModel = viewModel,
-                                onScanUsb = { scanAndConnectUsb(silentIfNone = false) }
-                            )
-                            AppScreen.GALLERY -> GalleryScreen(
-                                photos = uiState.galleryPhotos,
-                                onBack = { viewModel.navigateTo(AppScreen.LIVE) },
-                                onDelete = { photo, onNeedsApproval ->
-                                    viewModel.deletePhoto(photo, onNeedsApproval)
-                                },
-                                onRefresh = viewModel::refreshGallery
-                            )
                         }
                     }
                 }
@@ -163,7 +172,7 @@ class MainActivity : ComponentActivity() {
         val devices = viewModel.driver.findConnectedCameras()
         if (devices.isEmpty()) {
             if (!silentIfNone) {
-                viewModel.showBanner("未检测到巨哥 OTG 热成像设备 (VID 0x833C)")
+                viewModel.showBannerRes(R.string.msg_no_usb_device)
             }
             return
         }

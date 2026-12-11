@@ -87,4 +87,7 @@ class ThermalPreferences(context: Context) {
 
     fun loadAutoFfcMinutes(): Int = prefs.getInt("auto_ffc_min", 0)
     fun saveAutoFfcMinutes(min: Int) = prefs.edit().putInt("auto_ffc_min", min).apply()
+
+    fun loadLanguageCode(): String = prefs.getString("app_language", "system") ?: "system"
+    fun saveLanguageCode(code: String) = prefs.edit().putString("app_language", code).apply()
 }

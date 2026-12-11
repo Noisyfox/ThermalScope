@@ -46,6 +46,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.thermalscope.app.R
 import com.thermalscope.app.protocol.ConnectionState
 import com.thermalscope.app.thermal.AlarmConfig
 import com.thermalscope.app.thermal.CorrectionParams
@@ -54,7 +55,10 @@ import com.thermalscope.app.thermal.EnhancementConfig
 import com.thermalscope.app.thermal.EnhancementType
 import com.thermalscope.app.thermal.TemperatureUnit
 import com.thermalscope.app.thermal.ThermalPalette
+import com.thermalscope.app.ui.AppLanguage
 import com.thermalscope.app.ui.ThermalUiState
+import com.thermalscope.app.ui.labelRes
+import com.thermalscope.app.ui.str
 import com.thermalscope.app.ui.theme.ThermalAccent
 import com.thermalscope.app.ui.theme.ThermalBg
 import com.thermalscope.app.ui.theme.ThermalBorder
@@ -78,7 +82,7 @@ fun PaletteSheet(
         containerColor = ThermalSurface
     ) {
         Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-            Text("伪彩色板 (13 种)", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = ThermalTextPrimary)
+            Text(str(R.string.sheet_palette_title), fontSize = 17.sp, fontWeight = FontWeight.Bold, color = ThermalTextPrimary)
             Spacer(Modifier.height(12.dp))
             LazyVerticalGrid(
                 columns = GridCells.Fixed(3),
@@ -88,6 +92,7 @@ fun PaletteSheet(
             ) {
                 items(ThermalPalette.entries) { palette ->
                     val selected = palette == current
+                    val name = str(palette.labelRes())
                     val barBmp = remember(palette) {
                         palette.createColorBarBitmap(120, 20, vertical = false).asImageBitmap()
                     }
@@ -106,7 +111,7 @@ fun PaletteSheet(
                     ) {
                         Image(
                             bitmap = barBmp,
-                            contentDescription = palette.displayName,
+                            contentDescription = name,
                             contentScale = ContentScale.FillBounds,
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -115,10 +120,11 @@ fun PaletteSheet(
                         )
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            text = palette.displayName,
+                            text = name,
                             fontSize = 12.sp,
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                            color = if (selected) ThermalAccent else ThermalTextPrimary
+                            color = if (selected) ThermalAccent else ThermalTextPrimary,
+                            maxLines = 1
                         )
                     }
                 }
@@ -142,6 +148,7 @@ fun UnifiedSettingsSheet(
     onToggleMaxMin: () -> Unit,
     onToggleCenter: () -> Unit,
     onSetAutoFfcMinutes: (Int) -> Unit,
+    onSetLanguage: (AppLanguage) -> Unit,
     onOpenDiagnostics: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -166,20 +173,20 @@ fun UnifiedSettingsSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("参数与设置", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = ThermalTextPrimary)
+                Text(str(R.string.sheet_settings_title), fontSize = 17.sp, fontWeight = FontWeight.Bold, color = ThermalTextPrimary)
                 OutlinedButton(onClick = onOpenDiagnostics) {
-                    Text("设备与协议日志", fontSize = 12.sp, color = ThermalTextPrimary)
+                    Text(str(R.string.btn_device_logs), fontSize = 12.sp, color = ThermalTextPrimary)
                 }
             }
 
             // 1. 图像增强与方向
-            Text("图像增强与方向", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = ThermalTextSecondary)
+            Text(str(R.string.sec_enhancement), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = ThermalTextSecondary)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 EnhancementType.entries.forEach { type ->
                     FilterChip(
                         selected = enhancement.type == type,
                         onClick = { onUpdateEnhancement(enhancement.copy(type = type)) },
-                        label = { Text(type.label, fontSize = 12.sp) }
+                        label = { Text(str(type.labelRes()), fontSize = 12.sp) }
                     )
                 }
             }
@@ -187,7 +194,7 @@ fun UnifiedSettingsSheet(
             if (enhancement.type == EnhancementType.MANUAL_SPAN) {
                 Column {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("温宽下限", fontSize = 13.sp, color = ThermalTextPrimary)
+                        Text(str(R.string.label_span_min), fontSize = 13.sp, color = ThermalTextPrimary)
                         Text("${String.format(Locale.US, "%.1f", enhancement.manualMinC)} ℃", color = ThermalCyan, fontWeight = FontWeight.SemiBold)
                     }
                     Slider(
@@ -196,7 +203,7 @@ fun UnifiedSettingsSheet(
                         valueRange = -20f..120f
                     )
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("温宽上限", fontSize = 13.sp, color = ThermalTextPrimary)
+                        Text(str(R.string.label_span_max), fontSize = 13.sp, color = ThermalTextPrimary)
                         Text("${String.format(Locale.US, "%.1f", enhancement.manualMaxC)} ℃", color = ThermalHotRed, fontWeight = FontWeight.SemiBold)
                     }
                     Slider(
@@ -210,7 +217,7 @@ fun UnifiedSettingsSheet(
             if (enhancement.type == EnhancementType.ISOTHERM) {
                 Column {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("等温线下限", fontSize = 13.sp, color = ThermalTextPrimary)
+                        Text(str(R.string.label_iso_min), fontSize = 13.sp, color = ThermalTextPrimary)
                         Text("${String.format(Locale.US, "%.1f", enhancement.isothermLowC)} ℃", color = ThermalAccent, fontWeight = FontWeight.SemiBold)
                     }
                     Slider(
@@ -219,7 +226,7 @@ fun UnifiedSettingsSheet(
                         valueRange = -10f..120f
                     )
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("等温线上限", fontSize = 13.sp, color = ThermalTextPrimary)
+                        Text(str(R.string.label_iso_max), fontSize = 13.sp, color = ThermalTextPrimary)
                         Text("${String.format(Locale.US, "%.1f", enhancement.isothermHighC)} ℃", color = ThermalAccent, fontWeight = FontWeight.SemiBold)
                     }
                     Slider(
@@ -232,47 +239,47 @@ fun UnifiedSettingsSheet(
 
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 OutlinedButton(onClick = onRotate90) {
-                    Text("旋转 90° (${uiState.transform.rotationDegrees}°)", fontSize = 12.sp, color = ThermalTextPrimary)
+                    Text(str(R.string.btn_rotate_90, uiState.transform.rotationDegrees), fontSize = 12.sp, color = ThermalTextPrimary)
                 }
                 FilterChip(
                     selected = uiState.transform.flipHorizontal,
                     onClick = onToggleFlipH,
-                    label = { Text("水平镜像", fontSize = 12.sp) }
+                    label = { Text(str(R.string.chip_flip_h), fontSize = 12.sp) }
                 )
                 FilterChip(
                     selected = uiState.transform.flipVertical,
                     onClick = onToggleFlipV,
-                    label = { Text("垂直镜像", fontSize = 12.sp) }
+                    label = { Text(str(R.string.chip_flip_v), fontSize = 12.sp) }
                 )
                 FilterChip(
                     selected = uiState.showMaxMinTrace,
                     onClick = onToggleMaxMin,
-                    label = { Text("高低温追踪", fontSize = 12.sp) }
+                    label = { Text(str(R.string.chip_max_min_trace), fontSize = 12.sp) }
                 )
                 FilterChip(
                     selected = uiState.showCenterCross,
                     onClick = onToggleCenter,
-                    label = { Text("中心准星", fontSize = 12.sp) }
+                    label = { Text(str(R.string.chip_center_cross), fontSize = 12.sp) }
                 )
             }
 
             HorizontalDivider(color = ThermalBorder)
 
             // 2. 测温参数
-            Text("测温参数", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = ThermalTextSecondary)
+            Text(str(R.string.sec_measurement), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = ThermalTextSecondary)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TemperatureUnit.entries.forEach { u ->
                     FilterChip(
                         selected = u == unit,
                         onClick = { onUpdateUnit(u) },
-                        label = { Text(u.label, fontSize = 12.sp) }
+                        label = { Text(str(u.labelRes()), fontSize = 12.sp) }
                     )
                 }
             }
 
             Column {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("发射率 (Emissivity)", fontSize = 13.sp, color = ThermalTextPrimary)
+                    Text(str(R.string.label_emissivity), fontSize = 13.sp, color = ThermalTextPrimary)
                     Text(String.format(Locale.US, "%.2f", correction.emissivity), color = ThermalAccent, fontWeight = FontWeight.Bold)
                 }
                 Slider(
@@ -286,7 +293,7 @@ fun UnifiedSettingsSheet(
                             selected = kotlin.math.abs(correction.emissivity - preset.emissivity) < 0.005f,
                             onClick = { onUpdateCorrection(correction.copy(emissivity = preset.emissivity)) },
                             label = {
-                                Text("${preset.name} ${String.format(Locale.US, "%.2f", preset.emissivity)}", fontSize = 11.sp)
+                                Text("${str(preset.labelRes())} ${String.format(Locale.US, "%.2f", preset.emissivity)}", fontSize = 11.sp)
                             }
                         )
                     }
@@ -295,7 +302,7 @@ fun UnifiedSettingsSheet(
 
             Column {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("环境 / 反射温度", fontSize = 13.sp, color = ThermalTextPrimary)
+                    Text(str(R.string.label_ambient_temp), fontSize = 13.sp, color = ThermalTextPrimary)
                     Text("${String.format(Locale.US, "%.1f", correction.ambientTempC)} ℃", color = ThermalCyan, fontWeight = FontWeight.SemiBold)
                 }
                 Slider(
@@ -307,7 +314,7 @@ fun UnifiedSettingsSheet(
 
             Column {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("测量距离", fontSize = 13.sp, color = ThermalTextPrimary)
+                    Text(str(R.string.label_distance), fontSize = 13.sp, color = ThermalTextPrimary)
                     Text("${String.format(Locale.US, "%.1f", correction.distanceMeters)} m", color = ThermalCyan, fontWeight = FontWeight.SemiBold)
                 }
                 Slider(
@@ -325,7 +332,7 @@ fun UnifiedSettingsSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("高低温超温报警", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = ThermalTextPrimary)
+                Text(str(R.string.label_temp_alarm), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = ThermalTextPrimary)
                 Switch(
                     checked = alarm.enabled,
                     onCheckedChange = { onUpdateAlarm(alarm.copy(enabled = it)) }
@@ -335,7 +342,7 @@ fun UnifiedSettingsSheet(
             if (alarm.enabled) {
                 Column {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("高温报警阈值", fontSize = 13.sp, color = ThermalTextPrimary)
+                        Text(str(R.string.label_alarm_high), fontSize = 13.sp, color = ThermalTextPrimary)
                         Text("${String.format(Locale.US, "%.1f", alarm.highThresholdC)} ℃", color = ThermalHotRed, fontWeight = FontWeight.SemiBold)
                     }
                     Slider(
@@ -346,7 +353,7 @@ fun UnifiedSettingsSheet(
                 }
                 Column {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("低温报警阈值", fontSize = 13.sp, color = ThermalTextPrimary)
+                        Text(str(R.string.label_alarm_low), fontSize = 13.sp, color = ThermalTextPrimary)
                         Text("${String.format(Locale.US, "%.1f", alarm.lowThresholdC)} ℃", color = ThermalCyan, fontWeight = FontWeight.SemiBold)
                     }
                     Slider(
@@ -359,262 +366,43 @@ fun UnifiedSettingsSheet(
 
             HorizontalDivider(color = ThermalBorder)
 
-            // 4. 定时自动快门校准 (Auto-FFC) 与关于
-            Text("自动快门校准 (Auto-FFC)", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = ThermalTextSecondary)
+            // 4. 定时自动快门校准 (Auto-FFC)
+            Text(str(R.string.sec_auto_ffc), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = ThermalTextSecondary)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(0 to "手动", 3 to "每 3 分钟", 5 to "每 5 分钟").forEach { (min, label) ->
+                listOf(
+                    0 to R.string.ffc_manual,
+                    3 to R.string.ffc_3min,
+                    5 to R.string.ffc_5min
+                ).forEach { (min, labelResId) ->
                     FilterChip(
                         selected = uiState.autoFfcMinutes == min,
                         onClick = { onSetAutoFfcMinutes(min) },
-                        label = { Text(label, fontSize = 12.sp) }
+                        label = { Text(str(labelResId), fontSize = 12.sp) }
+                    )
+                }
+            }
+
+            HorizontalDivider(color = ThermalBorder)
+
+            // 5. 应用语言切换（默认跟随系统，支持即时热切换中英文）
+            Text(str(R.string.sec_language), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = ThermalTextSecondary)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                AppLanguage.entries.forEach { lang ->
+                    FilterChip(
+                        selected = uiState.language == lang,
+                        onClick = { onSetLanguage(lang) },
+                        label = { Text(str(lang.labelRes()), fontSize = 12.sp) }
                     )
                 }
             }
 
             Text(
-                text = "ThermalScope v1.0.0 · 64 位纯 Kotlin OTG 驱动 (Magnity Core)",
+                text = str(R.string.about_footer),
                 fontSize = 11.sp,
                 color = ThermalTextSecondary
             )
 
             Spacer(Modifier.height(20.dp))
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
-@Composable
-fun ParamsAndAlarmSheet(
-    correction: CorrectionParams,
-    unit: TemperatureUnit,
-    alarm: AlarmConfig,
-    onUpdateCorrection: (CorrectionParams) -> Unit,
-    onUpdateUnit: (TemperatureUnit) -> Unit,
-    onUpdateAlarm: (AlarmConfig) -> Unit,
-    onDismiss: () -> Unit
-) {
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = ThermalSurface
-    ) {
-        Column(
-            modifier = Modifier
-                .padding(horizontal = 16.dp, vertical = 8.dp)
-                .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Text("测温参数与超温报警", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = ThermalTextPrimary)
-
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TemperatureUnit.entries.forEach { u ->
-                    FilterChip(
-                        selected = u == unit,
-                        onClick = { onUpdateUnit(u) },
-                        label = { Text(u.label, fontSize = 12.sp) }
-                    )
-                }
-            }
-
-            Column {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("发射率 (Emissivity)", fontSize = 13.sp, color = ThermalTextPrimary)
-                    Text(
-                        String.format(Locale.US, "%.2f", correction.emissivity),
-                        color = ThermalAccent,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-                Slider(
-                    value = correction.emissivity,
-                    onValueChange = { onUpdateCorrection(correction.copy(emissivity = it)) },
-                    valueRange = 0.05f..1.0f
-                )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    DEFAULT_EMISSIVITY_PRESETS.forEach { preset ->
-                        FilterChip(
-                            selected = kotlin.math.abs(correction.emissivity - preset.emissivity) < 0.005f,
-                            onClick = { onUpdateCorrection(correction.copy(emissivity = preset.emissivity)) },
-                            label = {
-                                Text(
-                                    "${preset.name} ${String.format(Locale.US, "%.2f", preset.emissivity)}",
-                                    fontSize = 11.sp
-                                )
-                            }
-                        )
-                    }
-                }
-            }
-
-            Column {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("环境 / 反射温度", fontSize = 13.sp, color = ThermalTextPrimary)
-                    Text("${String.format(Locale.US, "%.1f", correction.ambientTempC)} ℃", color = ThermalCyan, fontWeight = FontWeight.SemiBold)
-                }
-                Slider(
-                    value = correction.ambientTempC,
-                    onValueChange = { onUpdateCorrection(correction.copy(ambientTempC = it)) },
-                    valueRange = -20f..60f
-                )
-            }
-
-            Column {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("测量距离", fontSize = 13.sp, color = ThermalTextPrimary)
-                    Text("${String.format(Locale.US, "%.1f", correction.distanceMeters)} m", color = ThermalCyan, fontWeight = FontWeight.SemiBold)
-                }
-                Slider(
-                    value = correction.distanceMeters,
-                    onValueChange = { onUpdateCorrection(correction.copy(distanceMeters = it)) },
-                    valueRange = 0.2f..30f
-                )
-            }
-
-            HorizontalDivider(color = ThermalBorder)
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("高低温超温报警", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = ThermalTextPrimary)
-                Switch(
-                    checked = alarm.enabled,
-                    onCheckedChange = { onUpdateAlarm(alarm.copy(enabled = it)) }
-                )
-            }
-
-            if (alarm.enabled) {
-                Column {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("高温报警阈值", fontSize = 13.sp, color = ThermalTextPrimary)
-                        Text("${String.format(Locale.US, "%.1f", alarm.highThresholdC)} ℃", color = ThermalHotRed, fontWeight = FontWeight.SemiBold)
-                    }
-                    Slider(
-                        value = alarm.highThresholdC,
-                        onValueChange = { onUpdateAlarm(alarm.copy(highThresholdC = it)) },
-                        valueRange = 20f..150f
-                    )
-                }
-                Column {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("低温报警阈值", fontSize = 13.sp, color = ThermalTextPrimary)
-                        Text("${String.format(Locale.US, "%.1f", alarm.lowThresholdC)} ℃", color = ThermalCyan, fontWeight = FontWeight.SemiBold)
-                    }
-                    Slider(
-                        value = alarm.lowThresholdC,
-                        onValueChange = { onUpdateAlarm(alarm.copy(lowThresholdC = it)) },
-                        valueRange = -20f..50f
-                    )
-                }
-            }
-
-            Spacer(Modifier.height(16.dp))
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun EnhancementSheet(
-    enhancement: EnhancementConfig,
-    rotationDegrees: Int,
-    flipH: Boolean,
-    flipV: Boolean,
-    onUpdateEnhancement: (EnhancementConfig) -> Unit,
-    onRotate90: () -> Unit,
-    onToggleFlipH: () -> Unit,
-    onToggleFlipV: () -> Unit,
-    onDismiss: () -> Unit
-) {
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = ThermalSurface
-    ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Text("图像增强与画面变换", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = ThermalTextPrimary)
-
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                EnhancementType.entries.forEach { type ->
-                    FilterChip(
-                        selected = enhancement.type == type,
-                        onClick = { onUpdateEnhancement(enhancement.copy(type = type)) },
-                        label = { Text(type.label, fontSize = 12.sp) }
-                    )
-                }
-            }
-
-            if (enhancement.type == EnhancementType.MANUAL_SPAN) {
-                Column {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("温宽下限", fontSize = 13.sp, color = ThermalTextPrimary)
-                        Text("${String.format(Locale.US, "%.1f", enhancement.manualMinC)} ℃", color = ThermalCyan, fontWeight = FontWeight.SemiBold)
-                    }
-                    Slider(
-                        value = enhancement.manualMinC,
-                        onValueChange = { onUpdateEnhancement(enhancement.copy(manualMinC = it)) },
-                        valueRange = -20f..120f
-                    )
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("温宽上限", fontSize = 13.sp, color = ThermalTextPrimary)
-                        Text("${String.format(Locale.US, "%.1f", enhancement.manualMaxC)} ℃", color = ThermalHotRed, fontWeight = FontWeight.SemiBold)
-                    }
-                    Slider(
-                        value = enhancement.manualMaxC,
-                        onValueChange = { onUpdateEnhancement(enhancement.copy(manualMaxC = it)) },
-                        valueRange = 0f..200f
-                    )
-                }
-            }
-
-            if (enhancement.type == EnhancementType.ISOTHERM) {
-                Column {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("等温线下限", fontSize = 13.sp, color = ThermalTextPrimary)
-                        Text("${String.format(Locale.US, "%.1f", enhancement.isothermLowC)} ℃", color = ThermalAccent, fontWeight = FontWeight.SemiBold)
-                    }
-                    Slider(
-                        value = enhancement.isothermLowC,
-                        onValueChange = { onUpdateEnhancement(enhancement.copy(isothermLowC = it)) },
-                        valueRange = -10f..120f
-                    )
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("等温线上限", fontSize = 13.sp, color = ThermalTextPrimary)
-                        Text("${String.format(Locale.US, "%.1f", enhancement.isothermHighC)} ℃", color = ThermalAccent, fontWeight = FontWeight.SemiBold)
-                    }
-                    Slider(
-                        value = enhancement.isothermHighC,
-                        onValueChange = { onUpdateEnhancement(enhancement.copy(isothermHighC = it)) },
-                        valueRange = 0f..150f
-                    )
-                }
-            }
-
-            HorizontalDivider(color = ThermalBorder)
-            Text("画面方向", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = ThermalTextPrimary)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = onRotate90) {
-                    Text("旋转 90° ($rotationDegrees°)", fontSize = 12.sp, color = ThermalTextPrimary)
-                }
-                FilterChip(
-                    selected = flipH,
-                    onClick = onToggleFlipH,
-                    label = { Text("水平镜像", fontSize = 12.sp) }
-                )
-                FilterChip(
-                    selected = flipV,
-                    onClick = onToggleFlipV,
-                    label = { Text("垂直镜像", fontSize = 12.sp) }
-                )
-            }
-            Spacer(Modifier.height(16.dp))
         }
     }
 }
@@ -637,7 +425,7 @@ fun DiagnosticsSheet(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Text("设备信息与 USB 协议诊断", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = ThermalTextPrimary)
+            Text(str(R.string.sheet_diag_title), fontSize = 17.sp, fontWeight = FontWeight.Bold, color = ThermalTextPrimary)
 
             val streaming = uiState.connectionState as? ConnectionState.Streaming
             Column(
@@ -650,23 +438,28 @@ fun DiagnosticsSheet(
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 val statusText = when (val st = uiState.connectionState) {
-                    is ConnectionState.Streaming -> "已连接 (${st.cameraInfo.modelLabel})"
+                    is ConnectionState.Streaming -> str(R.string.status_connected, st.cameraInfo.modelLabel)
                     is ConnectionState.Connecting -> st.step
-                    is ConnectionState.DownloadingCali -> "下载校准表 ${(st.progress * 100).toInt()}%"
-                    is ConnectionState.RequestingPermission -> "等待 USB 授权..."
-                    is ConnectionState.Error -> "错误: ${st.message}"
-                    ConnectionState.Disconnected -> if (uiState.isDemoMode) "模拟热源模式 (256x192)" else "未连接设备"
+                    is ConnectionState.DownloadingCali -> str(R.string.status_downloading_cali, (st.progress * 100).toInt())
+                    is ConnectionState.RequestingPermission -> str(R.string.status_waiting_permission)
+                    is ConnectionState.Error -> str(R.string.status_error, st.message)
+                    ConnectionState.Disconnected -> str(if (uiState.isDemoMode) R.string.status_demo_mode else R.string.status_disconnected)
                 }
-                Text("连接状态: $statusText", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = ThermalTextPrimary)
+                Text(str(R.string.diag_status, statusText), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = ThermalTextPrimary)
                 if (streaming != null) {
                     val info = streaming.cameraInfo
-                    Text("序列号 (SN): ${info.serialNumber}  |  FPA: ${info.fpaWidth}×${info.fpaHeight}", fontSize = 12.sp, color = ThermalTextSecondary)
-                    Text("固件标志: 0x${info.firmwareFlags.toString(16)}  |  校准端点: 0x${info.caliEndpointAddress.toString(16)}", fontSize = 12.sp, color = ThermalTextSecondary)
-                    Text("校准表: ${streaming.caliTable?.let { "v${it.version} (${it.fileSizeBytes} B)" } ?: "未加载(使用默认系数)"}", fontSize = 12.sp, color = ThermalTextSecondary)
+                    Text(str(R.string.diag_sn_fpa, info.serialNumber, info.fpaWidth, info.fpaHeight), fontSize = 12.sp, color = ThermalTextSecondary)
+                    Text(str(R.string.diag_fw_ep, info.firmwareFlags.toString(16), info.caliEndpointAddress.toString(16)), fontSize = 12.sp, color = ThermalTextSecondary)
+                    Text(
+                        text = streaming.caliTable?.let { str(R.string.diag_cali_loaded, it.version, it.fileSizeBytes) }
+                            ?: str(R.string.diag_cali_default),
+                        fontSize = 12.sp,
+                        color = ThermalTextSecondary
+                    )
                 }
                 uiState.renderedFrame?.let { f ->
                     Text(
-                        "帧率: ${String.format(Locale.US, "%.1f", uiState.fps)} FPS  |  FPA: ${String.format(Locale.US, "%.1f", f.fpaTempC)}℃  |  快门: ${String.format(Locale.US, "%.1f", f.shutterTempC)}℃",
+                        str(R.string.diag_fps_temps, uiState.fps, f.fpaTempC, f.shutterTempC),
                         fontSize = 12.sp,
                         color = ThermalAccent
                     )
@@ -678,17 +471,22 @@ fun DiagnosticsSheet(
                     onClick = onScanUsb,
                     colors = ButtonDefaults.buttonColors(containerColor = ThermalTextPrimary)
                 ) {
-                    Text("重新扫描 OTG", color = Color.White, fontSize = 12.sp, maxLines = 1)
+                    Text(str(R.string.btn_rescan_otg), color = Color.White, fontSize = 12.sp, maxLines = 1)
                 }
                 OutlinedButton(onClick = onToggleDemo) {
-                    Text(if (uiState.isDemoMode) "关闭模拟源" else "开启模拟源", fontSize = 12.sp, color = ThermalTextPrimary, maxLines = 1)
+                    Text(
+                        str(if (uiState.isDemoMode) R.string.btn_stop_demo else R.string.btn_start_demo),
+                        fontSize = 12.sp,
+                        color = ThermalTextPrimary,
+                        maxLines = 1
+                    )
                 }
                 OutlinedButton(onClick = onClearLogs) {
-                    Text("清空", fontSize = 12.sp, color = ThermalTextPrimary, maxLines = 1)
+                    Text(str(R.string.btn_clear), fontSize = 12.sp, color = ThermalTextPrimary, maxLines = 1)
                 }
             }
 
-            Text("实时协议日志 (${uiState.protocolLogs.size})", fontSize = 13.sp, color = ThermalTextSecondary)
+            Text(str(R.string.diag_logs_title, uiState.protocolLogs.size), fontSize = 13.sp, color = ThermalTextSecondary)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()

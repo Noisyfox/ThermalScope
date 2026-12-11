@@ -51,7 +51,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.thermalscope.app.R
 import com.thermalscope.app.thermal.CapturedPhoto
+import com.thermalscope.app.ui.str
 import com.thermalscope.app.ui.theme.ThermalBg
 import com.thermalscope.app.ui.theme.ThermalHotRed
 import com.thermalscope.app.ui.theme.ThermalSurface
@@ -71,8 +73,8 @@ fun GalleryScreen(
 ) {
     val context = LocalContext.current
     var selectedPhoto by remember { mutableStateOf<CapturedPhoto?>(null) }
+    val shareTitle = str(R.string.share_chooser_title)
 
-    // Android 11+ 系统级删除确认授权（用于删除旧安装版本拍的照片）
     val deleteApprovalLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartIntentSenderForResult()
     ) { result ->
@@ -92,7 +94,7 @@ fun GalleryScreen(
             TopAppBar(
                 title = {
                     Text(
-                        text = selectedPhoto?.name ?: "热图相册 (${photos.size})",
+                        text = selectedPhoto?.name ?: str(R.string.gallery_title, photos.size),
                         fontSize = 16.sp,
                         fontWeight = FontWeight.Bold
                     )
@@ -101,7 +103,7 @@ fun GalleryScreen(
                     IconButton(onClick = {
                         if (selectedPhoto != null) selectedPhoto = null else onBack()
                     }) {
-                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回")
+                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = str(R.string.cd_back))
                     }
                 },
                 actions = {
@@ -113,10 +115,10 @@ fun GalleryScreen(
                                     putExtra(Intent.EXTRA_STREAM, photo.uri)
                                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                                 }
-                                context.startActivity(Intent.createChooser(shareIntent, "分享热成像图片"))
+                                context.startActivity(Intent.createChooser(shareIntent, shareTitle))
                             }
                         }) {
-                            Icon(Icons.Outlined.Share, contentDescription = "分享")
+                            Icon(Icons.Outlined.Share, contentDescription = str(R.string.cd_share))
                         }
                         IconButton(onClick = {
                             selectedPhoto = null
@@ -126,7 +128,7 @@ fun GalleryScreen(
                                 )
                             }
                         }) {
-                            Icon(Icons.Outlined.DeleteOutline, contentDescription = "删除", tint = ThermalHotRed)
+                            Icon(Icons.Outlined.DeleteOutline, contentDescription = str(R.string.cd_delete), tint = ThermalHotRed)
                         }
                     }
                 },
@@ -169,12 +171,12 @@ fun GalleryScreen(
                                 .clip(RoundedCornerShape(16.dp))
                         )
                     } else {
-                        Text("正在加载...", color = ThermalTextSecondary)
+                        Text(str(R.string.gallery_loading), color = ThermalTextSecondary)
                     }
                 }
             } else if (photos.isEmpty()) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text("暂无已保存的热成像照片", color = ThermalTextSecondary)
+                    Text(str(R.string.gallery_empty), color = ThermalTextSecondary)
                 }
             } else {
                 LazyVerticalGrid(

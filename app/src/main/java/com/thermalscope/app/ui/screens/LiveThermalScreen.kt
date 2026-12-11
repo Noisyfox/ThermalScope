@@ -23,10 +23,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -46,6 +44,7 @@ import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -80,6 +79,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.thermalscope.app.R
 import com.thermalscope.app.protocol.ConnectionState
 import com.thermalscope.app.protocol.PlanckRadiometry
 import com.thermalscope.app.thermal.RoiToolMode
@@ -91,6 +91,8 @@ import com.thermalscope.app.ui.components.DiagnosticsSheet
 import com.thermalscope.app.ui.components.PaletteSheet
 import com.thermalscope.app.ui.components.ThermalCanvasView
 import com.thermalscope.app.ui.components.UnifiedSettingsSheet
+import com.thermalscope.app.ui.labelRes
+import com.thermalscope.app.ui.str
 import com.thermalscope.app.ui.theme.ThermalAccent
 import com.thermalscope.app.ui.theme.ThermalBg
 import com.thermalscope.app.ui.theme.ThermalBorder
@@ -143,14 +145,12 @@ fun LiveThermalScreen(
                 .padding(horizontal = 14.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // 1. 原生 Material 3 极简顶栏（AssistChip + OutlinedIconButton 自带水波纹）
             MinimalTopBar(
                 uiState = uiState,
                 onOpenDiagnostics = { viewModel.setActiveSheet(ActiveSheet.DIAGNOSTICS) },
                 onOpenSettings = { viewModel.setActiveSheet(ActiveSheet.PARAMS) }
             )
 
-            // 2. 超大圆角沉浸热图取景器
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -181,7 +181,6 @@ fun LiveThermalScreen(
                         }
                     )
 
-                    // 相机快门白闪动效层
                     if (flashAlpha.value > 0.01f) {
                         Box(
                             modifier = Modifier
@@ -191,7 +190,6 @@ fun LiveThermalScreen(
                         )
                     }
 
-                    // 左上角 ROI 原生 InputChip 读数条（带进出场动画）
                     androidx.compose.animation.AnimatedVisibility(
                         visible = uiState.roiMeasurements.isNotEmpty(),
                         enter = fadeIn() + scaleIn(initialScale = 0.92f),
@@ -222,7 +220,7 @@ fun LiveThermalScreen(
                                     trailingIcon = {
                                         Icon(
                                             imageVector = Icons.Outlined.Close,
-                                            contentDescription = "删除标注",
+                                            contentDescription = str(R.string.cd_delete_roi),
                                             modifier = Modifier.size(14.dp)
                                         )
                                     },
@@ -237,7 +235,6 @@ fun LiveThermalScreen(
                         }
                     }
 
-                    // 超温报警动态胶囊
                     androidx.compose.animation.AnimatedVisibility(
                         visible = uiState.isAlarmTriggered,
                         enter = fadeIn() + scaleIn(),
@@ -252,11 +249,10 @@ fun LiveThermalScreen(
                                 .background(ThermalHotRed)
                                 .padding(horizontal = 14.dp, vertical = 5.dp)
                         ) {
-                            Text("超温报警", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Text(str(R.string.badge_alarm), color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         }
                     }
 
-                    // 冻结 / FFC 状态动态胶囊
                     androidx.compose.animation.AnimatedVisibility(
                         visible = uiState.isPaused || uiState.isFfcRunning,
                         enter = fadeIn() + scaleIn(),
@@ -272,7 +268,7 @@ fun LiveThermalScreen(
                                 .padding(horizontal = 11.dp, vertical = 5.dp)
                         ) {
                             Text(
-                                text = if (uiState.isFfcRunning) "校准中..." else "已冻结",
+                                text = str(if (uiState.isFfcRunning) R.string.badge_ffc_running else R.string.badge_frozen),
                                 color = ThermalTextPrimary,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.SemiBold
@@ -288,7 +284,6 @@ fun LiveThermalScreen(
                 }
             }
 
-            // 3. 原生 Material 3 SecondaryTabRow 高频测温模式条（自带原生平滑滑动指示条与水波纹）
             CameraModeStrip(
                 currentMode = uiState.roiToolMode,
                 hasRois = uiState.rois.isNotEmpty(),
@@ -299,7 +294,6 @@ fun LiveThermalScreen(
                 onClearRois = viewModel::clearAllRois
             )
 
-            // 4. 底部 5 键原生相机操作栏（Material 3 OutlinedIconButton + 弹簧按压快门）
             CameraBottomBar(
                 uiState = uiState,
                 onGallery = { viewModel.navigateTo(AppScreen.GALLERY) },
@@ -338,6 +332,7 @@ fun LiveThermalScreen(
             onToggleMaxMin = viewModel::toggleMaxMinTrace,
             onToggleCenter = viewModel::toggleCenterCross,
             onSetAutoFfcMinutes = viewModel::setAutoFfcMinutes,
+            onSetLanguage = viewModel::setLanguage,
             onOpenDiagnostics = { viewModel.setActiveSheet(ActiveSheet.DIAGNOSTICS) },
             onDismiss = { viewModel.setActiveSheet(ActiveSheet.NONE) }
         )
@@ -392,7 +387,7 @@ private fun MinimalTopBar(
                     Text(
                         text = when (val st = uiState.connectionState) {
                             is ConnectionState.Streaming -> st.cameraInfo.modelLabel
-                            else -> if (uiState.isDemoMode) "模拟热源" else "热成像仪"
+                            else -> if (uiState.isDemoMode) str(R.string.mode_demo) else str(R.string.app_name)
                         },
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold
@@ -423,7 +418,7 @@ private fun MinimalTopBar(
         ) {
             Icon(
                 imageVector = Icons.Outlined.Tune,
-                contentDescription = "参数与设置",
+                contentDescription = str(R.string.cd_settings),
                 modifier = Modifier.size(19.dp)
             )
         }
@@ -467,7 +462,7 @@ private fun CameraModeStrip(
                     unselectedContentColor = ThermalTextSecondary,
                     text = {
                         Text(
-                            text = mode.label,
+                            text = str(mode.labelRes()),
                             fontSize = 13.sp,
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                             maxLines = 1
@@ -493,7 +488,7 @@ private fun CameraModeStrip(
             ) {
                 Icon(
                     imageVector = Icons.Outlined.DeleteOutline,
-                    contentDescription = "清除全部测温标注",
+                    contentDescription = str(R.string.cd_clear_rois),
                     modifier = Modifier.size(17.dp)
                 )
             }
@@ -525,15 +520,14 @@ private fun CameraBottomBar(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        NativeCircleAction(Icons.Outlined.PhotoLibrary, "相册", onClick = onGallery)
+        NativeCircleAction(Icons.Outlined.PhotoLibrary, str(R.string.action_gallery), onClick = onGallery)
         NativeCircleAction(
             icon = if (uiState.isPaused) Icons.Outlined.PlayArrow else Icons.Outlined.Pause,
-            label = if (uiState.isPaused) "继续" else "冻结",
+            label = str(if (uiState.isPaused) R.string.action_resume else R.string.action_freeze),
             active = uiState.isPaused,
             onClick = onTogglePause
         )
 
-        // 中央弹簧按压实体快门键
         Box(
             modifier = Modifier
                 .size(68.dp)
@@ -550,9 +544,8 @@ private fun CameraBottomBar(
                 )
         )
 
-        // FFC 快门校准原生按钮
         Column(
-            modifier = Modifier.width(52.dp),
+            modifier = Modifier.width(56.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
@@ -575,14 +568,15 @@ private fun CameraBottomBar(
                 )
             }
             Text(
-                text = "校准",
+                text = str(R.string.action_calibrate),
                 fontSize = 10.sp,
                 fontWeight = FontWeight.Medium,
-                color = if (uiState.isFfcRunning) ThermalShutterAccent else ThermalTextSecondary
+                color = if (uiState.isFfcRunning) ThermalShutterAccent else ThermalTextSecondary,
+                maxLines = 1
             )
         }
 
-        NativeCircleAction(Icons.Outlined.Palette, uiState.palette.displayName, onClick = onPalette)
+        NativeCircleAction(Icons.Outlined.Palette, str(uiState.palette.labelRes()), onClick = onPalette)
     }
 }
 
@@ -594,7 +588,7 @@ private fun NativeCircleAction(
     onClick: () -> Unit
 ) {
     Column(
-        modifier = Modifier.width(52.dp),
+        modifier = Modifier.width(56.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
@@ -641,7 +635,7 @@ private fun DisconnectedCard(
     ElevatedCard(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(24.dp),
-        colors = androidx.compose.material3.CardDefaults.elevatedCardColors(containerColor = ThermalSurface)
+        colors = CardDefaults.elevatedCardColors(containerColor = ThermalSurface)
     ) {
         Column(
             modifier = Modifier
@@ -664,9 +658,9 @@ private fun DisconnectedCard(
                     modifier = Modifier.size(28.dp)
                 )
             }
-            Text("等待连接 OTG 热成像摄像头", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = ThermalTextPrimary)
+            Text(str(R.string.waiting_otg_title), fontSize = 16.sp, fontWeight = FontWeight.Bold, color = ThermalTextPrimary)
             Text(
-                text = "支持巨哥 Magnity Core / Mx 系列 (VID 0x833C)\n请插入 Type-C OTG 摄像头并授予 USB 权限",
+                text = str(R.string.waiting_otg_desc),
                 fontSize = 12.sp,
                 color = ThermalTextSecondary
             )
@@ -683,7 +677,7 @@ private fun DisconnectedCard(
                         color = ThermalAccent
                     )
                     Text(
-                        "首次初始化：下载校准表 (${connectionState.downloadedBytes / 1024} / ${connectionState.totalBytes / 1024} KB)",
+                        str(R.string.downloading_cali_progress, connectionState.downloadedBytes / 1024, connectionState.totalBytes / 1024),
                         fontSize = 12.sp,
                         color = ThermalAccent
                     )
@@ -692,7 +686,7 @@ private fun DisconnectedCard(
                     Text(connectionState.message, fontSize = 12.sp, color = ThermalHotRed)
                 }
                 is ConnectionState.RequestingPermission -> {
-                    Text("请在系统弹窗中授予 USB 权限", fontSize = 12.sp, color = ThermalAccent)
+                    Text(str(R.string.grant_usb_prompt), fontSize = 12.sp, color = ThermalAccent)
                 }
                 else -> Unit
             }
@@ -702,10 +696,10 @@ private fun DisconnectedCard(
                     onClick = onScanUsb,
                     colors = ButtonDefaults.buttonColors(containerColor = ThermalTextPrimary)
                 ) {
-                    Text("扫描 USB 设备", color = Color.White, fontWeight = FontWeight.SemiBold)
+                    Text(str(R.string.btn_scan_usb), color = Color.White, fontWeight = FontWeight.SemiBold)
                 }
                 OutlinedButton(onClick = onStartDemo) {
-                    Text("模拟热源体验", color = ThermalTextPrimary)
+                    Text(str(R.string.btn_try_demo), color = ThermalTextPrimary)
                 }
             }
         }

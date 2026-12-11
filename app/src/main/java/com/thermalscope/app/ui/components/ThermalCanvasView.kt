@@ -38,6 +38,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.thermalscope.app.R
 import com.thermalscope.app.protocol.PlanckRadiometry
 import com.thermalscope.app.thermal.RenderedThermalFrame
 import com.thermalscope.app.thermal.RoiMeasurement
@@ -45,6 +46,7 @@ import com.thermalscope.app.thermal.RoiShape
 import com.thermalscope.app.thermal.RoiToolMode
 import com.thermalscope.app.thermal.TemperatureUnit
 import com.thermalscope.app.thermal.ThermalPalette
+import com.thermalscope.app.ui.str
 import com.thermalscope.app.ui.theme.ThermalCyan
 import com.thermalscope.app.ui.theme.ThermalHotRed
 import com.thermalscope.app.ui.theme.ThermalTextPrimary
@@ -261,9 +263,9 @@ fun ThermalCanvasView(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            InlineTempItem("高", PlanckRadiometry.formatTemp(frame.stats.maxTempC, unit), ThermalHotRed)
-            InlineTempItem("中", PlanckRadiometry.formatTemp(frame.stats.centerTempC, unit), ThermalTextPrimary)
-            InlineTempItem("低", PlanckRadiometry.formatTemp(frame.stats.minTempC, unit), ThermalCyan)
+            InlineTempItem(str(R.string.temp_high_short), PlanckRadiometry.formatTemp(frame.stats.maxTempC, unit), ThermalHotRed)
+            InlineTempItem(str(R.string.temp_center_short), PlanckRadiometry.formatTemp(frame.stats.centerTempC, unit), ThermalTextPrimary)
+            InlineTempItem(str(R.string.temp_low_short), PlanckRadiometry.formatTemp(frame.stats.minTempC, unit), ThermalCyan)
         }
     }
 }

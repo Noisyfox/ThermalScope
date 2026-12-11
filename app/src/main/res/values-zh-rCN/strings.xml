@@ -1,0 +1,147 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">热成像仪</string>
+
+    <!-- 状态与顶栏 -->
+    <string name="mode_demo">模拟热源</string>
+    <string name="status_connected">已连接 (%1$s)</string>
+    <string name="status_downloading_cali">下载校准表 %1$d%%</string>
+    <string name="status_waiting_permission">等待 USB 授权…</string>
+    <string name="status_error">错误: %1$s</string>
+    <string name="status_demo_mode">模拟热源模式 (256×192)</string>
+    <string name="status_disconnected">未连接设备</string>
+
+    <!-- 热图取景器 -->
+    <string name="temp_high_short">高</string>
+    <string name="temp_center_short">中</string>
+    <string name="temp_low_short">低</string>
+    <string name="badge_alarm">超温报警</string>
+    <string name="badge_ffc_running">校准中…</string>
+    <string name="badge_frozen">已冻结</string>
+
+    <!-- ROI 测温模式 -->
+    <string name="roi_browse">浏览</string>
+    <string name="roi_spot">点测温</string>
+    <string name="roi_line">线测温</string>
+    <string name="roi_rect">框测温</string>
+    <string name="cd_clear_rois">清除全部测温标注</string>
+    <string name="cd_delete_roi">删除标注</string>
+
+    <!-- 底部相机操作栏 -->
+    <string name="action_gallery">相册</string>
+    <string name="action_freeze">冻结</string>
+    <string name="action_resume">继续</string>
+    <string name="action_calibrate">校准</string>
+    <string name="cd_settings">参数与设置</string>
+    <string name="cd_capture">拍照</string>
+
+    <!-- 未连接引导卡片 -->
+    <string name="waiting_otg_title">等待连接 OTG 热成像摄像头</string>
+    <string name="waiting_otg_desc">支持巨哥 Magnity Core / Mx 系列 (VID 0x833C)\n请插入 Type-C OTG 摄像头并授予 USB 权限</string>
+    <string name="downloading_cali_progress">首次初始化：下载校准表 (%1$d / %2$d KB)</string>
+    <string name="grant_usb_prompt">请在系统弹窗中授予 USB 权限</string>
+    <string name="btn_scan_usb">扫描 USB 设备</string>
+    <string name="btn_try_demo">模拟热源体验</string>
+
+    <!-- 13 种伪彩色板 -->
+    <string name="sheet_palette_title">伪彩色板 (13 种)</string>
+    <string name="pal_white_hot">白热</string>
+    <string name="pal_black_hot">黑热</string>
+    <string name="pal_iron_bow">铁红</string>
+    <string name="pal_rainbow">彩虹</string>
+    <string name="pal_glow_bow">辉虹</string>
+    <string name="pal_autumn">秋色</string>
+    <string name="pal_winter">冬色</string>
+    <string name="pal_hot_metal">熔岩</string>
+    <string name="pal_jet">Jet</string>
+    <string name="pal_red_hot">红热</string>
+    <string name="pal_high_contrast">高对比</string>
+    <string name="pal_iron_bow_2">铁红2</string>
+    <string name="pal_blue_red">蓝红</string>
+
+    <!-- 设置抽屉 -->
+    <string name="sheet_settings_title">参数与设置</string>
+    <string name="btn_device_logs">设备与协议日志</string>
+    <string name="sec_enhancement">图像增强与方向</string>
+    <string name="enh_auto">自动增益</string>
+    <string name="enh_manual">手动锁温</string>
+    <string name="enh_isotherm">等温线</string>
+    <string name="label_span_min">温宽下限</string>
+    <string name="label_span_max">温宽上限</string>
+    <string name="label_iso_min">等温线下限</string>
+    <string name="label_iso_max">等温线上限</string>
+    <string name="btn_rotate_90">旋转 90° (%1$d°)</string>
+    <string name="chip_flip_h">水平镜像</string>
+    <string name="chip_flip_v">垂直镜像</string>
+    <string name="chip_max_min_trace">高低温追踪</string>
+    <string name="chip_center_cross">中心准星</string>
+
+    <string name="sec_measurement">测温参数</string>
+    <string name="unit_celsius">摄氏度 (℃)</string>
+    <string name="unit_fahrenheit">华氏度 (℉)</string>
+    <string name="unit_kelvin">开尔文 (K)</string>
+    <string name="label_emissivity">发射率 (Emissivity)</string>
+    <string name="label_ambient_temp">环境 / 反射温度</string>
+    <string name="label_distance">测量距离</string>
+
+    <!-- 常见材质发射率预设 -->
+    <string name="mat_blackbody">理想黑体</string>
+    <string name="mat_skin">人体皮肤</string>
+    <string name="mat_water_ice">水 / 冰</string>
+    <string name="mat_matte_black">无光黑漆</string>
+    <string name="mat_concrete">混凝土</string>
+    <string name="mat_ceramic_glass">陶瓷 / 玻璃</string>
+    <string name="mat_clay_soil">粘土 / 冻土</string>
+    <string name="mat_pcb">PCB 阻焊层</string>
+    <string name="mat_oxide_paint">氧化铝 / 金属漆</string>
+    <string name="mat_polished_metal">抛光金属 (低)</string>
+
+    <!-- 报警 / 自动 FFC / 语言 -->
+    <string name="label_temp_alarm">高低温超温报警</string>
+    <string name="label_alarm_high">高温报警阈值</string>
+    <string name="label_alarm_low">低温报警阈值</string>
+    <string name="sec_auto_ffc">自动快门校准 (Auto-FFC)</string>
+    <string name="ffc_manual">手动</string>
+    <string name="ffc_3min">每 3 分钟</string>
+    <string name="ffc_5min">每 5 分钟</string>
+    <string name="sec_language">语言 / Language</string>
+    <string name="lang_system">跟随系统</string>
+    <string name="lang_zh">简体中文</string>
+    <string name="lang_en">English</string>
+    <string name="about_footer">ThermalScope v1.0.0 · 64 位纯 Kotlin OTG 驱动</string>
+
+    <!-- 设备与协议诊断 -->
+    <string name="sheet_diag_title">设备信息与 USB 协议诊断</string>
+    <string name="diag_status">连接状态: %1$s</string>
+    <string name="diag_sn_fpa">序列号 (SN): %1$d  |  FPA: %2$d×%3$d</string>
+    <string name="diag_fw_ep">固件标志: 0x%1$s  |  校准端点: 0x%2$s</string>
+    <string name="diag_cali_loaded">校准表: v%1$d (%2$d B)</string>
+    <string name="diag_cali_default">校准表: 未加载(使用默认系数)</string>
+    <string name="diag_fps_temps">帧率: %1$.1f FPS  |  FPA: %2$.1f℃  |  快门: %3$.1f℃</string>
+    <string name="btn_rescan_otg">重新扫描 OTG</string>
+    <string name="btn_stop_demo">关闭模拟源</string>
+    <string name="btn_start_demo">开启模拟源</string>
+    <string name="btn_clear">清空</string>
+    <string name="diag_logs_title">实时协议日志 (%1$d)</string>
+
+    <!-- 相册 -->
+    <string name="gallery_title">热图相册 (%1$d)</string>
+    <string name="gallery_empty">暂无已保存的热成像照片</string>
+    <string name="gallery_loading">正在加载…</string>
+    <string name="cd_back">返回</string>
+    <string name="cd_share">分享</string>
+    <string name="cd_delete">删除</string>
+    <string name="share_chooser_title">分享热成像图片</string>
+
+    <!-- 提示消息 -->
+    <string name="msg_usb_detached">热成像摄像头已拔出</string>
+    <string name="msg_usb_permission_denied">未授予 USB 权限，无法连接热成像摄像头</string>
+    <string name="msg_no_usb_device">未检测到巨哥 OTG 热成像设备 (VID 0x833C)</string>
+    <string name="msg_demo_ffc_done">模拟模式：快门校准完成</string>
+    <string name="msg_ffc_running">正在执行快门 FFC 校准…</string>
+    <string name="msg_no_frame">当前无画面可保存</string>
+    <string name="msg_saved_ok">已保存至系统相册 Pictures/ThermalScope</string>
+    <string name="msg_save_failed">保存失败，请重试</string>
+    <string name="msg_deleted_ok">已删除 %1$s</string>
+    <string name="msg_delete_failed">删除失败，请重试</string>
+</resources>

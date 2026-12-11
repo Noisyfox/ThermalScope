@@ -33,7 +33,9 @@ The legacy vendor app targeted Android 7.1 (`targetSdk 25`), shipped only 32-bit
 - **Minimalist Camera-First Material 3 UI**
   - Clean light theme with monochrome line icons, native Material 3 transitions (`AnimatedContent`, `AnimatedVisibility`, `SecondaryTabRow`, `SnackbarHost`), spring shutter button, shutter flash, and haptic feedback.
   - High-frequency controls at thumb reach: `Browse / Spot / Line / Rect` ROI mode strip, Gallery, Freeze, Shutter, FFC, and 13 thermal color palettes (`IronBow`, `WhiteHot`, `BlackHot`, `Rainbow`, `GlowBow`, `Autumn`, `Winter`, `HotMetal`, `Jet`, `RedSaturation`, `HighContrast`, `IronBow2`, `Blue2Red`).
-  - Low-frequency settings tucked cleanly into the top-right drawer: Manual Span, Isotherm, High/Low Temperature Alarm with vibration, 90° Rotation & Mirror, Emissivity/Ambient parameters, and live USB Protocol Diagnostics Log.
+  - Low-frequency settings tucked cleanly into the top-right drawer: Manual Span, Isotherm, High/Low Temperature Alarm with vibration, 90° Rotation & Mirror, Emissivity/Ambient parameters, Language (`Follow System` / `简体中文` / `English`), and live USB Protocol Diagnostics Log.
+- **Full Bilingual UI (English & 简体中文)**
+  - Automatically follows your Android system language by default, with instant in-app switching (`Follow System / 简体中文 / English`) in Settings without restarting the Activity or interrupting the USB camera stream.
 - **Scoped-Storage MediaStore Gallery & Demo Mode**
   - Saves high-resolution annotated thermal snapshots (`Pictures/ThermalScope`) with zero legacy storage permissions; Android 11+ safe delete confirmation.
   - Built-in 256×192 @ 25 FPS simulated thermal source for testing without hardware attached.
