@@ -102,13 +102,15 @@
     <string name="label_alarm_low">低温报警阈值</string>
     <string name="sec_auto_ffc">自动快门校准 (Auto-FFC)</string>
     <string name="ffc_manual">手动</string>
+    <string name="ffc_smart_auto">智能自动</string>
+    <string name="ffc_smart_hint">采用原厂固件算法：开机预热补校 + 焦平面温漂触发 + 帧数上限兜底</string>
     <string name="ffc_3min">每 3 分钟</string>
     <string name="ffc_5min">每 5 分钟</string>
     <string name="sec_language">语言 / Language</string>
     <string name="lang_system">跟随系统</string>
     <string name="lang_zh">简体中文</string>
     <string name="lang_en">English</string>
-    <string name="about_footer">ThermalScope v1.0.0 · 64 位纯 Kotlin OTG 驱动</string>
+    <string name="about_footer">ThermalScope v1.2.0 · 64 位纯 Kotlin OTG 驱动</string>
 
     <!-- 设备与协议诊断 -->
     <string name="sheet_diag_title">设备信息与 USB 协议诊断</string>

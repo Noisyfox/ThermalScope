@@ -16,6 +16,12 @@ data class CameraInfoBlock1(
     val rawBytes: ByteArray
 ) {
     /**
+     * 模组硬件子类型高 8 位 (libcoresdk.so @ 0x4fb3c: [fp+0x960] >>> 24)，决定预热补校与冷却策略
+     */
+    val hwType: Int
+        get() = subType ushr 24
+
+    /**
      * 根据 libcoresdk.so @ 0x4ae48 逻辑选择校准表下载 Bulk IN 端点
      */
     val caliEndpointAddress: Int
@@ -60,14 +66,38 @@ data class CameraInfoBlock1(
 
 /**
  * 相机信息块 2 (指令 0x6BB6B66C -> 响应 0x5BB5B55C, 56 字节)
+ * 字段偏移严格对应 libcoresdk.so @ 0x4fb64..0x4fd4a (fp + 0x994..0x9b0):
+ * - +0x00: shutterCollectFrames   (快门闭合期间本底采集帧数)
+ * - +0x0E: tempOffsetMilliC       (int16, 探测器/快门温度补偿偏移, 单位 0.001 ℃)
+ * - +0x10: shutterCloseDelayFrames (关快门后等待机械闭合的丢弃帧数)
+ * - +0x14: shutterOpenDelayFrames  (开快门后等待机械打开的丢弃帧数)
+ * - +0x18: ffcFrameTrigger         (自动校准最大帧数间隔阈值)
+ * - +0x1C: ffcTempTriggerMilliC    (自动校准焦平面温漂阈值, 单位 0.001 ℃)
  */
 data class CameraInfoBlock2(
-    val word0: Int,
-    val word1: Int,
-    val word2: Int,
-    val word3: Int,
+    val shutterCollectFrames: Int,
+    val tempOffsetMilliC: Int,
+    val shutterCloseDelayFrames: Int,
+    val shutterOpenDelayFrames: Int,
+    val ffcFrameTrigger: Int,
+    val ffcTempTriggerMilliC: Int,
     val rawBytes: ByteArray
 ) {
+    val effectiveCollectFrames: Int
+        get() = shutterCollectFrames.takeIf { it in 1..30 } ?: 6
+
+    val effectiveCloseDelayFrames: Int
+        get() = shutterCloseDelayFrames.takeIf { it in 0..40 } ?: 5
+
+    val effectiveOpenDelayFrames: Int
+        get() = shutterOpenDelayFrames.takeIf { it in 0..40 } ?: 3
+
+    val effectiveFrameTrigger: Int
+        get() = ffcFrameTrigger.takeIf { it in 100..200_000 } ?: 4500
+
+    val effectiveTempTriggerMilliC: Int
+        get() = ffcTempTriggerMilliC.takeIf { it in 50..10_000 } ?: 500
+
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
         if (other !is CameraInfoBlock2) return false
@@ -169,10 +199,12 @@ object MagnityPacketCodec {
         val bb = ByteBuffer.wrap(payload, 0, MagnityProtocolConstants.CAM_INFO_BLOCK_SIZE)
             .order(ByteOrder.LITTLE_ENDIAN)
         return CameraInfoBlock2(
-            word0 = bb.int,
-            word1 = bb.int,
-            word2 = bb.int,
-            word3 = bb.int,
+            shutterCollectFrames = bb.getInt(0x00),
+            tempOffsetMilliC = bb.getShort(0x0E).toInt(),
+            shutterCloseDelayFrames = bb.getInt(0x10),
+            shutterOpenDelayFrames = bb.getInt(0x14),
+            ffcFrameTrigger = bb.getInt(0x18),
+            ffcTempTriggerMilliC = bb.getInt(0x1C),
             rawBytes = payload.copyOfRange(0, MagnityProtocolConstants.CAM_INFO_BLOCK_SIZE)
         )
     }

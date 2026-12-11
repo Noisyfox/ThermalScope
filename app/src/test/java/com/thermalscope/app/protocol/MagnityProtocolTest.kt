@@ -105,4 +105,91 @@ class MagnityProtocolTest {
         assertEquals(99f, res.maxTempC, 0.01f)
         assertEquals(49.5f, res.avgTempC, 0.01f)
     }
+
+    @Test
+    fun parseCameraInfo2ExtractsFirmwareFfcThresholds() {
+        val bb = ByteBuffer.allocate(56).order(ByteOrder.LITTLE_ENDIAN)
+        bb.putInt(0x00, 8)      // collectFrames
+        bb.putShort(0x0E, -250) // tempOffsetMilliC = -0.25°C
+        bb.putInt(0x10, 6)      // closeDelayFrames
+        bb.putInt(0x14, 4)      // openDelayFrames
+        bb.putInt(0x18, 3000)   // ffcFrameTrigger
+        bb.putInt(0x1C, 400)    // ffcTempTriggerMilliC = 0.40°C
+
+        val info2 = MagnityPacketCodec.parseCameraInfo2(bb.array())
+        assertNotNull(info2)
+        assertEquals(8, info2!!.effectiveCollectFrames)
+        assertEquals(-250, info2.tempOffsetMilliC)
+        assertEquals(6, info2.effectiveCloseDelayFrames)
+        assertEquals(4, info2.effectiveOpenDelayFrames)
+        assertEquals(3000, info2.effectiveFrameTrigger)
+        assertEquals(400, info2.effectiveTempTriggerMilliC)
+    }
+
+    @Test
+    fun autoFfcControllerFollowsInitialWarmupDriftAndFrameLimit() {
+        val info2 = CameraInfoBlock2(
+            shutterCollectFrames = 3,
+            tempOffsetMilliC = 0,
+            shutterCloseDelayFrames = 2,
+            shutterOpenDelayFrames = 1,
+            ffcFrameTrigger = 200,
+            ffcTempTriggerMilliC = 500, // 0.5°C
+            rawBytes = ByteArray(56)
+        )
+        // hwType = 0 -> fast warmup module (warmup at frame 75, minCooldown = 30)
+        val ctrl = AutoFfcController(hwType = 0, info2 = info2)
+
+        fun makeFrame(idx: Int, fpaMilliC: Int, pixelVal: Int = 1000) = RawThermalFrame(
+            frameIndex = idx,
+            width = 4,
+            height = 4,
+            rawPixels = IntArray(16) { pixelVal },
+            fpaTempMilliC = fpaMilliC,
+            shutterTempMilliC = fpaMilliC + 200,
+            status = 1
+        )
+
+        // 1. 首帧必须触发 INITIAL FFC
+        val d0 = ctrl.onFrame(makeFrame(0, 30_000), smartAutoEnabled = true)
+        assertEquals(FfcShutterAction.CLOSE_SHUTTER, d0.action)
+        assertEquals(FfcTriggerReason.INITIAL, d0.triggerReason)
+        assertTrue(d0.isShutterActive)
+
+        // 2. 经过 closeDelay(2) + collect(3) 后产出 baseline 并开快门
+        var openDecision: FfcFrameDecision? = null
+        for (i in 1..6) {
+            val d = ctrl.onFrame(makeFrame(i, 30_000, pixelVal = 2000), smartAutoEnabled = true)
+            if (d.action == FfcShutterAction.OPEN_SHUTTER) {
+                openDecision = d
+            }
+        }
+        assertNotNull(openDecision)
+        assertNotNull(openDecision!!.completedBaseline)
+        assertEquals(2000f, openDecision.completedBaseline!![0], 0.01f)
+
+        // 3. 快门结束后，在冷却期内(framesSinceFfc < 6 + 30) 即使大温漂也不应提前触发
+        var driftTriggered = false
+        for (f in 7..35) {
+            val d = ctrl.onFrame(makeFrame(f, 31_000), smartAutoEnabled = true)
+            if (d.action == FfcShutterAction.CLOSE_SHUTTER) driftTriggered = true
+        }
+        assertEquals(false, driftTriggered)
+
+        // 4. 冷却期结束后 (framesSinceFfc == 36)，ΔT = 1.0°C > 0.5°C 立即触发 TEMP_DRIFT
+        val driftDecision = ctrl.onFrame(makeFrame(36, 31_000), smartAutoEnabled = true)
+        assertEquals(FfcShutterAction.CLOSE_SHUTTER, driftDecision.action)
+        assertEquals(FfcTriggerReason.TEMP_DRIFT, driftDecision.triggerReason)
+
+        // 5. 手动模式 (smartAutoEnabled = false) 下，走完快门后即使温漂很大也不自动触发
+        for (i in 1..6) {
+            ctrl.onFrame(makeFrame(100 + i, 31_000), smartAutoEnabled = false)
+        }
+        var manualModeAutoTrigger = false
+        for (i in 7..120) {
+            val d = ctrl.onFrame(makeFrame(100 + i, 35_000), smartAutoEnabled = false)
+            if (d.action == FfcShutterAction.CLOSE_SHUTTER) manualModeAutoTrigger = true
+        }
+        assertEquals(false, manualModeAutoTrigger)
+    }
 }

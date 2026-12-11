@@ -89,13 +89,12 @@ class MagnityUsbDriver(
     private var currentCamInfo2: CameraInfoBlock2? = null
     private var currentCaliTable: CalibrationTable? = null
 
-    // FFC 本底采集状态
+    // 原厂同款逐帧 Auto-FFC 状态机（预热 + 温漂 + 帧数兜底 + 帧驱动快门时序）
     @Volatile
-    private var ffcFramesNeeded = 0
-    private var ffcAccumulator: DoubleArray? = null
-    private var ffcCollected = 0
+    var smartAutoFfcEnabled: Boolean = true
+
     @Volatile
-    private var initialFfcTriggered = false
+    private var autoFfcController: AutoFfcController? = null
 
     private val timeFmt = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
 
@@ -220,8 +219,20 @@ class MagnityUsbDriver(
                     currentCamInfo1 = info1
                     log("相机信息1: SN=${info1.serialNumber}, FPA=${info1.fpaWidth}x${info1.fpaHeight}, FW=0x${info1.firmwareFlags.toString(16)}, CaliEP=0x${info1.caliEndpointAddress.toString(16)}")
 
-                    currentCamInfo2 = readCameraInfo2()
-                    log("相机信息2: ${if (currentCamInfo2 != null) "读取成功(56B)" else "未返回(忽略继续)"}")
+                    val info2 = readCameraInfo2()
+                    currentCamInfo2 = info2
+                    if (info2 != null) {
+                        log(
+                            "相机信息2: collect=${info2.effectiveCollectFrames}f, " +
+                                "closeDelay=${info2.effectiveCloseDelayFrames}f, " +
+                                "openDelay=${info2.effectiveOpenDelayFrames}f, " +
+                                "frameTrigger=${info2.effectiveFrameTrigger}f, " +
+                                "tempTrigger=${String.format(Locale.US, "%.2f", info2.effectiveTempTriggerMilliC / 1000f)}℃, " +
+                                "tempOffset=${info2.tempOffsetMilliC}m℃"
+                        )
+                    } else {
+                        log("相机信息2: 未返回，使用默认 Auto-FFC 参数")
+                    }
 
                     // 4. 查询并缓存/下载校准表 (0x6BB6B66F / 0x6BB6B670)
                     _connectionState.value = ConnectionState.Connecting("正在检查校准表...")
@@ -411,7 +422,9 @@ class MagnityUsbDriver(
         val streamEp = epStreamIn ?: throw IllegalStateException("未找到图像流端点 EP 0x81")
         val conn = connection ?: throw IllegalStateException("USB 连接已关闭")
 
-        initialFfcTriggered = false
+        val ffcCtrl = AutoFfcController(info1.hwType, currentCamInfo2)
+        autoFfcController = ffcCtrl
+        _isFfcRunning.value = false
         val synchronizer = ThermalFrameSynchronizer(info1.fpaWidth, info1.fpaHeight)
         // 严格遵守 Android usbfs 单次 bulkTransfer <= 16384 字节上限！
         val readBuf = ByteArray(USB_BULK_MAX_CHUNK)
@@ -421,7 +434,10 @@ class MagnityUsbDriver(
         streamJob = scope.launch {
             var consecutiveErrors = 0
             var totalFrames = 0
-            log("EP 0x81 读线程启动 (chunk=${readBuf.size}B, expectedFrame=${info1.totalFrameBytes}B)")
+            log(
+                "EP 0x81 读线程启动 (chunk=${readBuf.size}B, expectedFrame=${info1.totalFrameBytes}B, " +
+                    "hwType=${info1.hwType}, autoFFC=${if (smartAutoFfcEnabled) "智能" else "关闭"})"
+            )
             while (isActive && connection === conn) {
                 val n = conn.bulkTransfer(streamEp, readBuf, readBuf.size, MagnityProtocolConstants.TIMEOUT_STREAM_IN_MS)
                 if (n > 0) {
@@ -431,12 +447,8 @@ class MagnityUsbDriver(
                         totalFrames++
                         if (totalFrames == 1) {
                             log("首帧同步成功! idx=${frame.frameIndex}, ${frame.width}x${frame.height}, fpa=${frame.fpaTempMilliC / 1000f}℃")
-                            if (!initialFfcTriggered) {
-                                initialFfcTriggered = true
-                                triggerFfc()
-                            }
                         }
-                        handleIncomingFrame(frame)
+                        handleIncomingFrame(frame, ffcCtrl)
                     }
                 } else {
                     consecutiveErrors++
@@ -465,55 +477,48 @@ class MagnityUsbDriver(
         _connectionState.value = ConnectionState.Streaming(info1, currentCaliTable)
     }
 
-    private fun handleIncomingFrame(frame: RawThermalFrame) {
-        if (ffcFramesNeeded > 0) {
-            val count = frame.rawPixels.size
-            val acc = ffcAccumulator ?: DoubleArray(count).also { ffcAccumulator = it }
-            if (acc.size == count) {
-                for (i in 0 until count) {
-                    acc[i] += frame.rawPixels[i].toDouble()
-                }
-                ffcCollected++
-                if (ffcCollected >= ffcFramesNeeded) {
-                    val baseline = FloatArray(count) { i -> (acc[i] / ffcCollected).toFloat() }
-                    _shutterBaseline.value = baseline
-                    ffcFramesNeeded = 0
-                    ffcCollected = 0
-                    ffcAccumulator = null
-                    log("FFC 快门本底采集完成 (${baseline.size} 像素)")
+    private fun handleIncomingFrame(frame: RawThermalFrame, ffcCtrl: AutoFfcController) {
+        val decision = ffcCtrl.onFrame(frame, smartAutoEnabled = smartAutoFfcEnabled)
+
+        if (_isFfcRunning.value != decision.isShutterActive) {
+            _isFfcRunning.value = decision.isShutterActive
+        }
+
+        decision.completedBaseline?.let { baseline ->
+            _shutterBaseline.value = baseline
+            log("FFC 快门本底采集完成 (${baseline.size} 像素)")
+        }
+
+        when (decision.action) {
+            FfcShutterAction.CLOSE_SHUTTER -> {
+                val reason = decision.triggerDetail ?: decision.triggerReason?.name ?: "FFC"
+                log("FFC 触发 [$reason]: 闭合快门 (0x6BB6B672 arg=0)")
+                scope.launch {
+                    sendCommand(MagnityPacketCodec.encodeCommandWithArg(MagnityProtocolConstants.CMD_SHUTTER_CTRL, 0))
                 }
             }
+            FfcShutterAction.OPEN_SHUTTER -> {
+                log("FFC: 打开快门 (0x6BB6B672 arg=1)")
+                scope.launch {
+                    sendCommand(MagnityPacketCodec.encodeCommandWithArg(MagnityProtocolConstants.CMD_SHUTTER_CTRL, 1))
+                }
+            }
+            FfcShutterAction.NONE -> Unit
         }
-        _rawFrames.tryEmit(frame)
+
+        if (decision.emitFrame && decision.adjustedFrame != null) {
+            _rawFrames.tryEmit(decision.adjustedFrame)
+        }
     }
 
     /**
-     * 执行完整快门 FFC 校准流程 (0x6BB6B672):
-     * 闭合快门(0) -> 等待机械到位 -> 采集 6 帧本底 -> 打开快门(1)
+     * 请求手动/外部快门 FFC 校准（进入同一帧驱动状态机，零闪屏、不阻塞读流）
      */
     fun triggerFfc() {
-        if (_isFfcRunning.value || connection == null) return
-        scope.launch {
-            _isFfcRunning.value = true
-            try {
-                log("FFC: 闭合快门 (0x6BB6B672 arg=0)")
-                sendCommand(MagnityPacketCodec.encodeCommandWithArg(MagnityProtocolConstants.CMD_SHUTTER_CTRL, 0))
-                delay(200)
-                ffcAccumulator = null
-                ffcCollected = 0
-                ffcFramesNeeded = 6
-                val deadline = System.currentTimeMillis() + 1800
-                while (ffcFramesNeeded > 0 && System.currentTimeMillis() < deadline) {
-                    delay(30)
-                }
-                ffcFramesNeeded = 0
-                log("FFC: 打开快门 (0x6BB6B672 arg=1)")
-                sendCommand(MagnityPacketCodec.encodeCommandWithArg(MagnityProtocolConstants.CMD_SHUTTER_CTRL, 1))
-                delay(120)
-            } finally {
-                _isFfcRunning.value = false
-            }
-        }
+        if (connection == null) return
+        val ctrl = autoFfcController ?: return
+        if (ctrl.isRunning()) return
+        ctrl.requestManualFfc(FfcTriggerReason.MANUAL)
     }
 
     fun disconnect() {
@@ -529,6 +534,8 @@ class MagnityUsbDriver(
     private suspend fun disconnectInternal(sendStopCmd: Boolean) {
         streamJob?.cancel()
         streamJob = null
+        autoFfcController = null
+        _isFfcRunning.value = false
         if (sendStopCmd && connection != null) {
             try {
                 sendCommand(MagnityPacketCodec.encodeCommand(MagnityProtocolConstants.CMD_STOP_STREAM))

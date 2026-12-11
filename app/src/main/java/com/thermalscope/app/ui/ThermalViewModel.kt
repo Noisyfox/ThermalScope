@@ -56,7 +56,7 @@ data class ThermalUiState(
     val isDemoMode: Boolean = false,
     val isPaused: Boolean = false,
     val isFfcRunning: Boolean = false,
-    val autoFfcMinutes: Int = 0, // 0=关闭, 3=每3分钟, 5=每5分钟
+    val autoFfcMinutes: Int = -1, // -1=智能自动(温漂+帧数+预热), 0=仅手动, 3=每3分钟, 5=每5分钟
     val language: AppLanguage = AppLanguage.SYSTEM,
     val palette: ThermalPalette = ThermalPalette.IRON_BOW,
     val unit: TemperatureUnit = TemperatureUnit.CELSIUS,
@@ -112,6 +112,7 @@ class ThermalViewModel(application: Application) : AndroidViewModel(application)
     private var latestFrameIndex: Int = 0
 
     init {
+        driver.smartAutoFfcEnabled = (_uiState.value.autoFfcMinutes == -1)
         viewModelScope.launch {
             driver.connectionState.collect { state ->
                 _uiState.update { it.copy(connectionState = state) }
@@ -173,6 +174,7 @@ class ThermalViewModel(application: Application) : AndroidViewModel(application)
 
     fun setAutoFfcMinutes(minutes: Int) {
         prefs.saveAutoFfcMinutes(minutes)
+        driver.smartAutoFfcEnabled = (minutes == -1)
         _uiState.update { it.copy(autoFfcMinutes = minutes) }
         restartAutoFfcTimer()
     }

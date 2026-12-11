@@ -85,7 +85,10 @@ class ThermalPreferences(context: Context) {
     fun loadShowCenter(): Boolean = prefs.getBoolean("show_center", true)
     fun saveShowCenter(v: Boolean) = prefs.edit().putBoolean("show_center", v).apply()
 
-    fun loadAutoFfcMinutes(): Int = prefs.getInt("auto_ffc_min", 0)
+    /**
+     * -1 = 智能自动（原厂温漂 + 帧数 + 预热，默认），0 = 仅手动，>0 = 固定分钟间隔
+     */
+    fun loadAutoFfcMinutes(): Int = prefs.getInt("auto_ffc_min", -1)
     fun saveAutoFfcMinutes(min: Int) = prefs.edit().putInt("auto_ffc_min", min).apply()
 
     fun loadLanguageCode(): String = prefs.getString("app_language", "system") ?: "system"

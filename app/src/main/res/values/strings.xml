@@ -102,13 +102,15 @@
     <string name="label_alarm_low">Low Threshold</string>
     <string name="sec_auto_ffc">Auto Shutter Calibration (Auto-FFC)</string>
     <string name="ffc_manual">Manual</string>
+    <string name="ffc_smart_auto">Smart Auto</string>
+    <string name="ffc_smart_hint">Matches camera firmware: warmup + FPA temp drift + frame interval</string>
     <string name="ffc_3min">Every 3 min</string>
     <string name="ffc_5min">Every 5 min</string>
     <string name="sec_language">Language</string>
     <string name="lang_system">Follow System</string>
     <string name="lang_zh">简体中文</string>
     <string name="lang_en">English</string>
-    <string name="about_footer">ThermalScope v1.0.0 · 64-bit Pure Kotlin OTG Driver</string>
+    <string name="about_footer">ThermalScope v1.2.0 · 64-bit Pure Kotlin OTG Driver</string>
 
     <!-- Diagnostics Sheet -->
     <string name="sheet_diag_title">Device &amp; USB Protocol Diagnostics</string>

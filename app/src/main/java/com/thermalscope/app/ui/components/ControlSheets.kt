@@ -366,10 +366,11 @@ fun UnifiedSettingsSheet(
 
             HorizontalDivider(color = ThermalBorder)
 
-            // 4. 定时自动快门校准 (Auto-FFC)
+            // 4. 自动快门校准 (Auto-FFC: 智能温漂+帧数+预热 / 手动 / 固定定时)
             Text(str(R.string.sec_auto_ffc), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = ThermalTextSecondary)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 listOf(
+                    -1 to R.string.ffc_smart_auto,
                     0 to R.string.ffc_manual,
                     3 to R.string.ffc_3min,
                     5 to R.string.ffc_5min
@@ -380,6 +381,13 @@ fun UnifiedSettingsSheet(
                         label = { Text(str(labelResId), fontSize = 12.sp) }
                     )
                 }
+            }
+            if (uiState.autoFfcMinutes == -1) {
+                Text(
+                    text = str(R.string.ffc_smart_hint),
+                    fontSize = 11.sp,
+                    color = ThermalTextSecondary
+                )
             }
 
             HorizontalDivider(color = ThermalBorder)
