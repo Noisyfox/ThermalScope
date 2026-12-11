@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- 外层精密墨黑环（严格位于 Android Adaptive Icon 66dp 安全区内） -->
+    <path
+        android:strokeColor="#18181B"
+        android:strokeWidth="2.8"
+        android:fillColor="#00000000"
+        android:pathData="M54,30 A24,24 0 1,1 53.99,30 Z" />
+
+    <!-- 内层柔和细环 -->
+    <path
+        android:strokeColor="#5918181B"
+        android:strokeWidth="1.4"
+        android:fillColor="#00000000"
+        android:pathData="M54,38.5 A15.5,15.5 0 1,1 53.99,38.5 Z" />
+
+    <!-- 四向精密刻度线 -->
+    <path
+        android:strokeColor="#18181B"
+        android:strokeWidth="2.4"
+        android:strokeLineCap="round"
+        android:pathData="M54,25.5 L54,33.5 M54,74.5 L54,82.5 M25.5,54 L33.5,54 M74.5,54 L82.5,54" />
+
+    <!-- 博朗经典橙核心圆点 -->
+    <path
+        android:fillColor="#FF5A1F"
+        android:pathData="M54,47.5 A6.5,6.5 0 1,1 53.99,47.5 Z" />
+</vector>

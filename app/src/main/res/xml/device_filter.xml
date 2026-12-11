@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 巨哥电子 (Magnity) CoreSDK / Cx / Mx OTG 热成像摄像头 -->
+    <usb-device vendor-id="33596" product-id="1" />
+    <!-- 巨哥电子 (Magnity) ThermoGroup / C1 / M3 / M6 OTG 热成像摄像头 -->
+    <usb-device vendor-id="33596" product-id="2" />
+</resources>
