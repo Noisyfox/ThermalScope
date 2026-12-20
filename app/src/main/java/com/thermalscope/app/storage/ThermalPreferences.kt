@@ -53,13 +53,14 @@ class ThermalPreferences(context: Context) {
         rotationDegrees = prefs.getInt("rotation_deg", 0),
         flipHorizontal = prefs.getBoolean("flip_h", false),
         flipVertical = prefs.getBoolean("flip_v", false)
-    )
+    ).normalized()
 
     fun saveTransform(t: ImageTransform) {
+        val n = t.normalized()
         prefs.edit()
-            .putInt("rotation_deg", t.rotationDegrees)
-            .putBoolean("flip_h", t.flipHorizontal)
-            .putBoolean("flip_v", t.flipVertical)
+            .putInt("rotation_deg", n.rotationDegrees)
+            .putBoolean("flip_h", n.flipHorizontal)
+            .putBoolean("flip_v", n.flipVertical)
             .apply()
     }
 

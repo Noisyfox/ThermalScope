@@ -231,7 +231,7 @@ class UvcPayloadAssembler(
         val headerLen = packet[0].toInt() and 0xFF
         val headerInfo = packet[1].toInt() and 0xFF
 
-        if (headerLen < 2 || headerLen > length) {
+        if (headerLen < 2 || headerLen > 12 || headerLen > length) {
             return null
         }
 

@@ -64,7 +64,34 @@ data class ImageTransform(
     val rotationDegrees: Int = 0, // 0, 90, 180, 270
     val flipHorizontal: Boolean = false,
     val flipVertical: Boolean = false
-)
+) {
+    /**
+     * 归约冗余几何变换：同时水平+垂直镜像等价于旋转 180°，
+     * 避免 rot=180 + flipH + flipV 这类等效于 0° 的恒等组合白白拷贝整帧 Bitmap/温度矩阵。
+     */
+    fun normalized(): ImageTransform {
+        val baseRot = ((rotationDegrees % 360) + 360) % 360
+        return if (flipHorizontal && flipVertical) {
+            ImageTransform(
+                rotationDegrees = (baseRot + 180) % 360,
+                flipHorizontal = false,
+                flipVertical = false
+            )
+        } else {
+            ImageTransform(
+                rotationDegrees = baseRot,
+                flipHorizontal = flipHorizontal,
+                flipVertical = flipVertical
+            )
+        }
+    }
+
+    val isIdentity: Boolean
+        get() {
+            val n = normalized()
+            return n.rotationDegrees == 0 && !n.flipHorizontal && !n.flipVertical
+        }
+}
 
 enum class RoiToolMode(val label: String) {
     NONE("浏览"),

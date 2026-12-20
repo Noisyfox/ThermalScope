@@ -359,9 +359,11 @@ object HikmicroPackets {
         emissivity: Float? = null,
         reflectedTempC: Float? = null
     ): ByteArray? {
-        val payloadLen = 0x2F
-        if (recvHeaderLen < 0 || received.size < recvHeaderLen + payloadLen) return null
-        val out = received.copyOfRange(recvHeaderLen, recvHeaderLen + payloadLen)
+        // 兼容不同固件版本长度：V5.5.10 为 32B (0x20, 含至 0x1F byThermometryStreamOverlay)，新版为 47B (0x2F)
+        val minPayloadLen = 0x20
+        val available = received.size - recvHeaderLen
+        if (recvHeaderLen < 0 || available < minPayloadLen) return null
+        val out = received.copyOfRange(recvHeaderLen, received.size)
         val bb = ByteBuffer.wrap(out).order(ByteOrder.LITTLE_ENDIAN)
         out[0x00] = 1 // byChannelID = 1
         out[0x01] = 1 // byEnabled = 1
@@ -372,26 +374,23 @@ object HikmicroPackets {
                 out[0x03] = if (cfg.showMin) 1 else 0
                 out[0x04] = if (cfg.showAvg) 1 else 0
                 out[0x1F] = 2 // 对齐热成像相机.apk: 开启流叠加
-                out[0x2C] = if (cfg.showCenter) 1 else 0
-                out[0x2E] = 0
+                if (out.size > 0x2C) out[0x2C] = if (cfg.showCenter) 1 else 0
+                if (out.size > 0x2E) out[0x2E] = 0
             } else {
                 out[0x02] = 0
                 out[0x03] = 0
                 out[0x04] = 0
                 out[0x1F] = 1 // 关闭流叠加
-                out[0x2C] = 0
-                out[0x2E] = 0
+                if (out.size > 0x2C) out[0x2C] = 0
+                if (out.size > 0x2E) out[0x2E] = 0
             }
         }
         if (emissivity != null) {
             val rawEmissivity = (emissivity * 100f).toInt().coerceIn(1, 100)
             bb.putInt(0x10, rawEmissivity)
         }
-        if (reflectedTempC != null) {
-            out[0x19] = 1 // byReflectiveEnable
-            val rawRefl = (reflectedTempC * 10f).toInt().coerceIn(-400, 5000)
-            bb.putInt(0x1A, rawRefl)
-        }
+        // 注：实机日志证实 V5.5.10 的 byReflectiveEnable=0 且 dwReflectiveTemperature=1100（带固件基数偏移，非 tempC*10），
+        // 为避免错误覆盖导致测温整体偏移，此处保留相机原始反射温度字段不动。
         return out
     }
 
@@ -418,9 +417,11 @@ object HikmicroPackets {
         detailEnhanceEnabled: Boolean? = null,
         detailEnhanceLevel: Int? = null
     ): ByteArray? {
-        val payloadLen = 0x18
-        if (recvHeaderLen < 0 || received.size < recvHeaderLen + payloadLen) return null
-        val out = received.copyOfRange(recvHeaderLen, recvHeaderLen + payloadLen)
+        // 兼容不同固件长度：V5.5.10 为 8B (0x08, 覆盖 0x00..0x07 全部核心字段)，新版为 24B (0x18)
+        val minPayloadLen = 0x08
+        val available = received.size - recvHeaderLen
+        if (recvHeaderLen < 0 || available < minPayloadLen) return null
+        val out = received.copyOfRange(recvHeaderLen, received.size)
         out[0x00] = 1 // byChannelID = 1
         noiseReduceMode?.let { out[0x01] = it.coerceIn(0, 2).toByte() }
         generalNoiseLevel?.let { out[0x02] = it.coerceIn(0, 100).toByte() }
@@ -463,9 +464,11 @@ object HikmicroPackets {
         imageFlipStyle: Int? = null,
         corridorRotate: Boolean? = null
     ): ByteArray? {
-        val payloadLen = 0x1D // 29B
-        if (recvHeaderLen < 0 || received.size < recvHeaderLen + payloadLen) return null
-        val out = received.copyOfRange(recvHeaderLen, recvHeaderLen + payloadLen)
+        // 兼容不同固件长度：V5.5.10 为 4B (0x04, 覆盖 flip@0x01 & corridor@0x03)，新版为 29B (0x1D)
+        val minPayloadLen = 0x04
+        val available = received.size - recvHeaderLen
+        if (recvHeaderLen < 0 || available < minPayloadLen) return null
+        val out = received.copyOfRange(recvHeaderLen, received.size)
         out[0x00] = 1
         imageFlipStyle?.let { out[0x01] = it.coerceIn(0, 3).toByte() }
         corridorRotate?.let { out[0x03] = if (it) 1 else 0 }

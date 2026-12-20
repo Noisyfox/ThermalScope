@@ -265,11 +265,13 @@ fun UnifiedSettingsSheet(
                             onClick = { onUpdateHikmicroOsdConfig(osdCfg.copy(showMin = !osdCfg.showMin)) },
                             label = { Text("最低温", fontSize = 12.sp) }
                         )
-                        FilterChip(
-                            selected = osdCfg.showCenter,
-                            onClick = { onUpdateHikmicroOsdConfig(osdCfg.copy(showCenter = !osdCfg.showCenter)) },
-                            label = { Text("中心温", fontSize = 12.sp) }
-                        )
+                        if (uiState.hikmicroSupportsCenterTempOsd) {
+                            FilterChip(
+                                selected = osdCfg.showCenter,
+                                onClick = { onUpdateHikmicroOsdConfig(osdCfg.copy(showCenter = !osdCfg.showCenter)) },
+                                label = { Text("中心温", fontSize = 12.sp) }
+                            )
+                        }
                         FilterChip(
                             selected = osdCfg.showAvg,
                             onClick = { onUpdateHikmicroOsdConfig(osdCfg.copy(showAvg = !osdCfg.showAvg)) },

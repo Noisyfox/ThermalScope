@@ -108,8 +108,9 @@ object ThermalRenderer {
         h: Int,
         t: ImageTransform
     ): Triple<Int, Int, FloatArray> {
-        val rot = ((t.rotationDegrees % 360) + 360) % 360
-        if (rot == 0 && !t.flipHorizontal && !t.flipVertical) {
+        val n = t.normalized()
+        val rot = n.rotationDegrees
+        if (n.isIdentity) {
             return Triple(w, h, src)
         }
         val swap = rot == 90 || rot == 270
@@ -119,8 +120,8 @@ object ThermalRenderer {
 
         for (sy in 0 until h) {
             for (sx in 0 until w) {
-                var x = if (t.flipHorizontal) (w - 1 - sx) else sx
-                var y = if (t.flipVertical) (h - 1 - sy) else sy
+                var x = if (n.flipHorizontal) (w - 1 - sx) else sx
+                var y = if (n.flipVertical) (h - 1 - sy) else sy
                 val dx: Int
                 val dy: Int
                 when (rot) {

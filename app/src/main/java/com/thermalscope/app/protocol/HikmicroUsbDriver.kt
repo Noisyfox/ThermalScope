@@ -112,6 +112,10 @@ class HikmicroUsbDriver(
     private val _imageSettings = MutableStateFlow(HikmicroImageSettings())
     val imageSettings: StateFlow<HikmicroImageSettings> = _imageSettings.asStateFlow()
 
+    /** 固件 BASIC_PARAM 长度是否包含中心温开关字段 (offset 0x2C)；V5.5.10 32B 固件不含此字段 */
+    private val _supportsCenterTempOsd = MutableStateFlow(false)
+    val supportsCenterTempOsd: StateFlow<Boolean> = _supportsCenterTempOsd.asStateFlow()
+
     fun log(msg: String) {
         logBuffer.log(msg, pinnedToSession = false)
     }
@@ -303,6 +307,7 @@ class HikmicroUsbDriver(
         manualFfcActive = false
         lastP2pFreezeState = false
         _isFfcRunning.value = false
+        _supportsCenterTempOsd.value = false
     }
 
     private fun claimWithRetry(conn: UsbDeviceConnection, iface: UsbInterface): Boolean {
@@ -744,15 +749,17 @@ class HikmicroUsbDriver(
                 val cs = HikmicroProtocolConstants.CS_THERMOMETRY
                 val sub = HikmicroProtocolConstants.SUB_THERM_BASIC_PARAM
                 if (!switchCommand(conn, sub, cs)) return@withLock
-                val getLen = xuGetLen(conn, cs).coerceIn(0x2F, 256)
+                val getLen = xuGetLen(conn, cs).coerceIn(0x20, 256)
                 val raw = ByteArray(getLen)
                 val n = xuGetCur(conn, cs, raw)
-                if (n < 0x2F) {
+                if (n < 0x20) {
                     log("BASIC_PARAM RMW read failed: getLen=$getLen got=$n")
                     return@withLock
                 }
                 val valid = raw.copyOf(n)
-                val recvHeaderLen = if (isProtocolV2 && n >= 0x30) 1 else 0
+                val recvHeaderLen = if (isProtocolV2 && (n == 0x21 || n == 0x30)) 1 else 0
+                val payloadLen = valid.size - recvHeaderLen
+                _supportsCenterTempOsd.value = payloadLen > 0x2C
                 val patched = HikmicroPackets.patchBasicParamBytes(
                     received = valid,
                     recvHeaderLen = recvHeaderLen,
@@ -762,7 +769,7 @@ class HikmicroUsbDriver(
                     reflectedTempC = reflectedTempC
                 ) ?: return@withLock
                 if (!switchCommand(conn, sub, cs)) return@withLock
-                val writeLen = xuGetLen(conn, cs).coerceIn(0x2F, 256)
+                val writeLen = xuGetLen(conn, cs).coerceIn(0x20, 256)
                 val sendBuf = if (writeLen == patched.size) patched else patched.copyOf(writeLen)
                 val setRet = xuSetCur(conn, cs, sendBuf)
                 val st = if (setRet >= 0) pollCommandState(conn, timeoutMs = 1500L, label = "BASIC_PARAM") else "skip"
@@ -789,18 +796,18 @@ class HikmicroUsbDriver(
                 val cs = HikmicroProtocolConstants.CS_IMAGE
                 val sub = HikmicroProtocolConstants.SUB_IMAGE_ENHANCEMENT
                 if (!switchCommand(conn, sub, cs)) return@withLock
-                val getLen = xuGetLen(conn, cs).coerceIn(0x18, 64)
+                val getLen = xuGetLen(conn, cs).coerceIn(0x08, 64)
                 val raw = ByteArray(getLen)
                 val n = xuGetCur(conn, cs, raw)
-                if (n < 0x18) {
+                if (n < 0x08) {
                     log("IMG_ENHANCE RMW read failed: getLen=$getLen got=$n")
                     return@withLock
                 }
                 val valid = raw.copyOf(n)
-                val recvHeaderLen = if (isProtocolV2 && n >= 0x19) 1 else 0
+                val recvHeaderLen = if (isProtocolV2 && (n == 0x09 || n == 0x19)) 1 else 0
                 val patched = HikmicroPackets.patchImageEnhancementPalette(valid, palette.code, recvHeaderLen) ?: return@withLock
                 if (!switchCommand(conn, sub, cs)) return@withLock
-                val writeLen = xuGetLen(conn, cs).coerceIn(0x18, 64)
+                val writeLen = xuGetLen(conn, cs).coerceIn(0x08, 64)
                 val sendBuf = if (writeLen == patched.size) patched else patched.copyOf(writeLen)
                 val setRet = xuSetCur(conn, cs, sendBuf)
                 val st = if (setRet >= 0) pollCommandState(conn, timeoutMs = 1500L, label = "PALETTE") else "skip"
@@ -870,15 +877,15 @@ class HikmicroUsbDriver(
                 val cs = HikmicroProtocolConstants.CS_IMAGE
                 val sub = HikmicroProtocolConstants.SUB_IMAGE_ENHANCEMENT
                 if (!switchCommand(conn, sub, cs)) return@withLock
-                val getLen = xuGetLen(conn, cs).coerceIn(0x18, 64)
+                val getLen = xuGetLen(conn, cs).coerceIn(0x08, 64)
                 val raw = ByteArray(getLen)
                 val n = xuGetCur(conn, cs, raw)
-                if (n < 0x18) {
+                if (n < 0x08) {
                     log("IMG_ENHANCE_ADV RMW read failed: getLen=$getLen got=$n")
                     return@withLock
                 }
                 val valid = raw.copyOf(n)
-                val recvHeaderLen = if (isProtocolV2 && n >= 0x19) 1 else 0
+                val recvHeaderLen = if (isProtocolV2 && (n == 0x09 || n == 0x19)) 1 else 0
                 val patched = HikmicroPackets.patchImageEnhancement(
                     received = valid,
                     recvHeaderLen = recvHeaderLen,
@@ -890,7 +897,7 @@ class HikmicroUsbDriver(
                     detailEnhanceLevel = settings.detailEnhanceLevel
                 ) ?: return@withLock
                 if (!switchCommand(conn, sub, cs)) return@withLock
-                val writeLen = xuGetLen(conn, cs).coerceIn(0x18, 64)
+                val writeLen = xuGetLen(conn, cs).coerceIn(0x08, 64)
                 val sendBuf = if (writeLen == patched.size) patched else patched.copyOf(writeLen)
                 val setRet = xuSetCur(conn, cs, sendBuf)
                 val st = if (setRet >= 0) pollCommandState(conn, timeoutMs = 1500L, label = "IMG_ENHANCE") else "skip"
@@ -914,15 +921,15 @@ class HikmicroUsbDriver(
                 val cs = HikmicroProtocolConstants.CS_IMAGE
                 val sub = HikmicroProtocolConstants.SUB_IMAGE_VIDEO_ADJUST
                 if (!switchCommand(conn, sub, cs)) return@withLock
-                val getLen = xuGetLen(conn, cs).coerceIn(0x1D, 64)
+                val getLen = xuGetLen(conn, cs).coerceIn(0x04, 64)
                 val raw = ByteArray(getLen)
                 val n = xuGetCur(conn, cs, raw)
-                if (n < 0x1D) {
+                if (n < 0x04) {
                     log("VIDEO_ADJUST RMW read failed: getLen=$getLen got=$n")
                     return@withLock
                 }
                 val valid = raw.copyOf(n)
-                val recvHeaderLen = if (isProtocolV2 && n >= 0x1E) 1 else 0
+                val recvHeaderLen = if (isProtocolV2 && (n == 0x05 || n == 0x1E)) 1 else 0
                 val patched = HikmicroPackets.patchImageVideoAdjust(
                     received = valid,
                     recvHeaderLen = recvHeaderLen,
@@ -930,7 +937,7 @@ class HikmicroUsbDriver(
                     corridorRotate = next.corridorRotate
                 ) ?: return@withLock
                 if (!switchCommand(conn, sub, cs)) return@withLock
-                val writeLen = xuGetLen(conn, cs).coerceIn(0x1D, 64)
+                val writeLen = xuGetLen(conn, cs).coerceIn(0x04, 64)
                 val sendBuf = if (writeLen == patched.size) patched else patched.copyOf(writeLen)
                 val setRet = xuSetCur(conn, cs, sendBuf)
                 val st = if (setRet >= 0) pollCommandState(conn, timeoutMs = 1500L, label = "VIDEO_ADJUST") else "skip"

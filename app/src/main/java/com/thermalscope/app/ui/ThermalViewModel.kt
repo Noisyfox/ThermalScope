@@ -97,7 +97,8 @@ data class ThermalUiState(
     val hikmicroMeasurementMode: HikmicroMeasurementMode = HikmicroMeasurementMode.APP_P2P,
     val hikmicroOsdConfig: HikmicroHardwareOsdConfig = HikmicroHardwareOsdConfig(),
     val hikmicroHardwarePalette: HikmicroHardwarePalette = HikmicroHardwarePalette.WHITE_HOT,
-    val hikmicroImageSettings: HikmicroImageSettings = HikmicroImageSettings()
+    val hikmicroImageSettings: HikmicroImageSettings = HikmicroImageSettings(),
+    val hikmicroSupportsCenterTempOsd: Boolean = false
 )
 
 class ThermalViewModel(application: Application) : AndroidViewModel(application) {
@@ -189,6 +190,11 @@ class ThermalViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             hikmicroDriver.imageSettings.collect { img ->
                 _uiState.update { it.copy(hikmicroImageSettings = img) }
+            }
+        }
+        viewModelScope.launch {
+            hikmicroDriver.supportsCenterTempOsd.collect { supported ->
+                _uiState.update { it.copy(hikmicroSupportsCenterTempOsd = supported) }
             }
         }
         viewModelScope.launch {
@@ -505,15 +511,16 @@ class ThermalViewModel(application: Application) : AndroidViewModel(application)
     }
 
     private fun applyImageTransform(src: Bitmap, transform: ImageTransform): Bitmap {
-        if (transform.rotationDegrees == 0 && !transform.flipHorizontal && !transform.flipVertical) {
+        val t = transform.normalized()
+        if (t.isIdentity) {
             return src
         }
         val matrix = Matrix().apply {
-            val sx = if (transform.flipHorizontal) -1f else 1f
-            val sy = if (transform.flipVertical) -1f else 1f
+            val sx = if (t.flipHorizontal) -1f else 1f
+            val sy = if (t.flipVertical) -1f else 1f
             postScale(sx, sy, src.width / 2f, src.height / 2f)
-            if (transform.rotationDegrees != 0) {
-                postRotate(transform.rotationDegrees.toFloat())
+            if (t.rotationDegrees != 0) {
+                postRotate(t.rotationDegrees.toFloat())
             }
         }
         return Bitmap.createBitmap(src, 0, 0, src.width, src.height, matrix, true)
@@ -764,21 +771,27 @@ class ThermalViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun rotate90() {
-        val next = _uiState.value.transform.copy(rotationDegrees = (_uiState.value.transform.rotationDegrees + 90) % 360)
+        val next = _uiState.value.transform
+            .copy(rotationDegrees = (_uiState.value.transform.rotationDegrees + 90) % 360)
+            .normalized()
         prefs.saveTransform(next)
         _uiState.update { it.copy(transform = next) }
         if (_uiState.value.isPaused) viewModelScope.launch(Dispatchers.Default) { refreshCurrentView() }
     }
 
     fun toggleFlipHorizontal() {
-        val next = _uiState.value.transform.copy(flipHorizontal = !_uiState.value.transform.flipHorizontal)
+        val next = _uiState.value.transform
+            .copy(flipHorizontal = !_uiState.value.transform.flipHorizontal)
+            .normalized()
         prefs.saveTransform(next)
         _uiState.update { it.copy(transform = next) }
         if (_uiState.value.isPaused) viewModelScope.launch(Dispatchers.Default) { refreshCurrentView() }
     }
 
     fun toggleFlipVertical() {
-        val next = _uiState.value.transform.copy(flipVertical = !_uiState.value.transform.flipVertical)
+        val next = _uiState.value.transform
+            .copy(flipVertical = !_uiState.value.transform.flipVertical)
+            .normalized()
         prefs.saveTransform(next)
         _uiState.update { it.copy(transform = next) }
         if (_uiState.value.isPaused) viewModelScope.launch(Dispatchers.Default) { refreshCurrentView() }

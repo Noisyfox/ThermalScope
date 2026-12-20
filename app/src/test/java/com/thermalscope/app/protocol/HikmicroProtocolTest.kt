@@ -172,8 +172,8 @@ class HikmicroProtocolTest {
         assertEquals(1.toByte(), patchedOff[0x1F]) // byThermometryStreamOverlay = 1 (off)
         assertEquals(0.toByte(), patchedOff[0x2C]) // byDisplayCenTempEnabled
         assertEquals(92, bb.getInt(0x10)) // dwEmissivity
-        assertEquals(1.toByte(), patchedOff[0x19]) // byReflectiveEnable
-        assertEquals(235, bb.getInt(0x1A)) // dwReflectiveTemperature
+        assertEquals(received[1 + 0x19], patchedOff[0x19]) // 保留原始 byReflectiveEnable 不误改
+        assertEquals(received[1 + 0x1A], patchedOff[0x1A]) // 保留原始 dwReflectiveTemperature 不误改
         assertEquals(received[1 + 0x05], patchedOff[0x05]) // 剥头后保留未改字段
         assertEquals(received[1 + 0x1E], patchedOff[0x1E])
 
@@ -241,5 +241,47 @@ class HikmicroProtocolTest {
         assertEquals(3.toByte(), adjPatched[0x01])
         assertEquals(0x33.toByte(), adjPatched[0x02])
         assertEquals(1.toByte(), adjPatched[0x03])
+    }
+
+    @Test
+    fun `patchers support V5_5_10 compact lengths (BASIC_PARAM=32B, IMG_ENHANCE=8B, VIDEO_ADJUST=4B)`() {
+        // 真机日志实测字节：V5.5.10 build 210406
+        val basic32 = byteArrayOf(
+            0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x4c, 0x04, 0x00, 0x00,
+            0x62, 0x00, 0x00, 0x00, 0x02, 0x64, 0x00, 0x00,
+            0x00, 0x00, 0x4c, 0x04, 0x00, 0x00, 0x01, 0x02
+        )
+        val basicOff = HikmicroPackets.patchBasicParamBytes(basic32, recvHeaderLen = 0, osdOverlay = false, emissivity = 0.95f)!!
+        assertEquals(32, basicOff.size)
+        assertEquals(1.toByte(), basicOff[0x1F]) // overlay off
+        assertEquals(0.toByte(), basicOff[0x02]) // max off
+        assertEquals(0.toByte(), basicOff[0x03]) // min off
+        assertEquals(0.toByte(), basicOff[0x04]) // avg off
+        assertEquals(95, ByteBuffer.wrap(basicOff).order(ByteOrder.LITTLE_ENDIAN).getInt(0x10))
+
+        // V5.5.10 32B 固件下 offset 0x04 控制平均温
+        val basicAvgOn = HikmicroPackets.patchBasicParamBytes(
+            basic32,
+            recvHeaderLen = 0,
+            osdOverlay = true,
+            osdConfig = HikmicroHardwareOsdConfig(showMax = true, showMin = true, showAvg = true)
+        )!!
+        assertEquals(1.toByte(), basicAvgOn[0x02])
+        assertEquals(1.toByte(), basicAvgOn[0x03])
+        assertEquals(1.toByte(), basicAvgOn[0x04]) // avg on
+        assertEquals(2.toByte(), basicAvgOn[0x1F]) // overlay on
+
+        val enh8 = byteArrayOf(0x01, 0x02, 0x32, 0x32, 0x32, 0x0d, 0x01, 0x32)
+        val enhPal = HikmicroPackets.patchImageEnhancementPalette(enh8, HikmicroHardwarePalette.RAINBOW.code, recvHeaderLen = 0)!!
+        assertEquals(8, enhPal.size)
+        assertEquals(11.toByte(), enhPal[0x05])
+        assertEquals(0x32.toByte(), enhPal[0x07])
+
+        val adj4 = byteArrayOf(0x01, 0x01, 0x01, 0x01)
+        val adjPatched = HikmicroPackets.patchImageVideoAdjust(adj4, recvHeaderLen = 0, imageFlipStyle = 0, corridorRotate = false)!!
+        assertEquals(4, adjPatched.size)
+        assertEquals(0.toByte(), adjPatched[0x01])
+        assertEquals(0.toByte(), adjPatched[0x03])
     }
 }
