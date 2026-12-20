@@ -109,6 +109,9 @@ class HikmicroUsbDriver(
     private val _hardwarePalette = MutableStateFlow(HikmicroHardwarePalette.WHITE_HOT)
     val hardwarePalette: StateFlow<HikmicroHardwarePalette> = _hardwarePalette.asStateFlow()
 
+    private val _imageSettings = MutableStateFlow(HikmicroImageSettings())
+    val imageSettings: StateFlow<HikmicroImageSettings> = _imageSettings.asStateFlow()
+
     fun log(msg: String) {
         logBuffer.log(msg, pinnedToSession = false)
     }
@@ -354,6 +357,27 @@ class HikmicroUsbDriver(
             val n = xuGetCur(conn, HikmicroProtocolConstants.CS_THERMOMETRY, buf)
             logSession("THERMOMETRY_P2P_PARAM (CS=0x03,sub=0x0B): len=$len read=$n hex=[${hexPreview(buf, n, 24)}]")
         }
+        var curImg = _imageSettings.value
+        if (switchCommand(conn, HikmicroProtocolConstants.SUB_IMAGE_BRIGHTNESS, HikmicroProtocolConstants.CS_IMAGE)) {
+            val len = xuGetLen(conn, HikmicroProtocolConstants.CS_IMAGE, logLabel = "BRIGHTNESS", pinned = true).coerceIn(1, 16)
+            val buf = ByteArray(len)
+            val n = xuGetCur(conn, HikmicroProtocolConstants.CS_IMAGE, buf)
+            val hdr = if (isProtocolV2 && n >= 3) 1 else 0
+            if (n > hdr + 1) {
+                curImg = curImg.copy(brightness = (buf[hdr + 1].toInt() and 0xFF).coerceIn(0, 100))
+            }
+            logSession("IMAGE_BRIGHTNESS (CS=0x02,sub=0x01): len=$len read=$n val=${curImg.brightness} hex=[${hexPreview(buf, n, 8)}]")
+        }
+        if (switchCommand(conn, HikmicroProtocolConstants.SUB_IMAGE_CONTRAST, HikmicroProtocolConstants.CS_IMAGE)) {
+            val len = xuGetLen(conn, HikmicroProtocolConstants.CS_IMAGE, logLabel = "CONTRAST", pinned = true).coerceIn(1, 16)
+            val buf = ByteArray(len)
+            val n = xuGetCur(conn, HikmicroProtocolConstants.CS_IMAGE, buf)
+            val hdr = if (isProtocolV2 && n >= 3) 1 else 0
+            if (n > hdr + 1) {
+                curImg = curImg.copy(contrast = (buf[hdr + 1].toInt() and 0xFF).coerceIn(0, 100))
+            }
+            logSession("IMAGE_CONTRAST (CS=0x02,sub=0x02): len=$len read=$n val=${curImg.contrast} hex=[${hexPreview(buf, n, 8)}]")
+        }
         if (switchCommand(conn, HikmicroProtocolConstants.SUB_IMAGE_ENHANCEMENT, HikmicroProtocolConstants.CS_IMAGE)) {
             val len = xuGetLen(conn, HikmicroProtocolConstants.CS_IMAGE, logLabel = "IMG_ENHANCE", pinned = true).coerceIn(1, 64)
             val buf = ByteArray(len)
@@ -363,8 +387,32 @@ class HikmicroUsbDriver(
             if (palCode >= 0) {
                 _hardwarePalette.value = HikmicroHardwarePalette.fromCode(palCode)
             }
+            if (n > hdr + 0x07) {
+                curImg = curImg.copy(
+                    noiseReduceMode = (buf[hdr + 0x01].toInt() and 0xFF).let { if (it in 1..2) it else 1 },
+                    generalNoiseLevel = (buf[hdr + 0x02].toInt() and 0xFF).coerceIn(0, 100),
+                    frameNoiseLevel = (buf[hdr + 0x03].toInt() and 0xFF).coerceIn(0, 100),
+                    interFrameNoiseLevel = (buf[hdr + 0x04].toInt() and 0xFF).coerceIn(0, 100),
+                    detailEnhanceEnabled = (buf[hdr + 0x06].toInt() and 0xFF) != 0,
+                    detailEnhanceLevel = (buf[hdr + 0x07].toInt() and 0xFF).coerceIn(0, 100)
+                )
+            }
             logSession("IMAGE_ENHANCEMENT (CS=0x02,sub=0x05): len=$len read=$n hdr=$hdr paletteCode=$palCode hex=[${hexPreview(buf, n, 26)}]")
         }
+        if (switchCommand(conn, HikmicroProtocolConstants.SUB_IMAGE_VIDEO_ADJUST, HikmicroProtocolConstants.CS_IMAGE)) {
+            val len = xuGetLen(conn, HikmicroProtocolConstants.CS_IMAGE, logLabel = "VIDEO_ADJUST", pinned = true).coerceIn(1, 64)
+            val buf = ByteArray(len)
+            val n = xuGetCur(conn, HikmicroProtocolConstants.CS_IMAGE, buf)
+            val hdr = if (isProtocolV2 && n >= 0x1E) 1 else 0
+            if (n > hdr + 0x03) {
+                curImg = curImg.copy(
+                    imageFlipStyle = (buf[hdr + 0x01].toInt() and 0xFF).coerceIn(0, 3),
+                    corridorRotate = (buf[hdr + 0x03].toInt() and 0xFF) != 0
+                )
+            }
+            logSession("IMAGE_VIDEO_ADJUST (CS=0x02,sub=0x06): len=$len read=$n hdr=$hdr flip=${curImg.imageFlipStyle} corridor=${curImg.corridorRotate} hex=[${hexPreview(buf, n, 30)}]")
+        }
+        _imageSettings.value = curImg
     }
 
     private fun hexPreview(buf: ByteArray, actualLen: Int, maxBytes: Int): String {
@@ -763,6 +811,130 @@ class HikmicroUsbDriver(
                     if (rbN > recvHeaderLen + 0x05) rbPal = rb[recvHeaderLen + 0x05].toInt() and 0xFF
                 }
                 log("IMG_ENHANCE palette -> ${palette.name}(${palette.code}, hdr=$recvHeaderLen, wLen=$writeLen): ret=$setRet state=$st beforePal=${valid[recvHeaderLen + 0x05].toInt() and 0xFF} readbackPal=$rbPal before=[${hexPreview(valid, valid.size, 26)}]")
+            }
+        }
+    }
+
+    /**
+     * 设置海康硬件亮度 (`USB_IMAGE_BRIGHTNESS`, `CS=0x02, sub=0x01`, 0..100)
+     */
+    fun setBrightness(value: Int) {
+        val clamped = value.coerceIn(0, 100)
+        _imageSettings.value = _imageSettings.value.copy(brightness = clamped)
+        val conn = connection ?: return
+        scope.launch {
+            ctrlMutex.withLock {
+                val cs = HikmicroProtocolConstants.CS_IMAGE
+                val sub = HikmicroProtocolConstants.SUB_IMAGE_BRIGHTNESS
+                if (!switchCommand(conn, sub, cs)) return@withLock
+                val writeLen = xuGetLen(conn, cs).coerceIn(2, 16)
+                val base = HikmicroPackets.buildSingleByteImageParam(clamped)
+                val sendBuf = if (writeLen == base.size) base else base.copyOf(writeLen)
+                val setRet = xuSetCur(conn, cs, sendBuf)
+                val st = if (setRet >= 0) pollCommandState(conn, timeoutMs = 1500L, label = "BRIGHTNESS") else "skip"
+                log("IMG_BRIGHTNESS -> $clamped (wLen=$writeLen): ret=$setRet state=$st")
+            }
+        }
+    }
+
+    /**
+     * 设置海康硬件对比度 (`USB_IMAGE_CONTRAST`, `CS=0x02, sub=0x02`, 0..100)
+     */
+    fun setContrast(value: Int) {
+        val clamped = value.coerceIn(0, 100)
+        _imageSettings.value = _imageSettings.value.copy(contrast = clamped)
+        val conn = connection ?: return
+        scope.launch {
+            ctrlMutex.withLock {
+                val cs = HikmicroProtocolConstants.CS_IMAGE
+                val sub = HikmicroProtocolConstants.SUB_IMAGE_CONTRAST
+                if (!switchCommand(conn, sub, cs)) return@withLock
+                val writeLen = xuGetLen(conn, cs).coerceIn(2, 16)
+                val base = HikmicroPackets.buildSingleByteImageParam(clamped)
+                val sendBuf = if (writeLen == base.size) base else base.copyOf(writeLen)
+                val setRet = xuSetCur(conn, cs, sendBuf)
+                val st = if (setRet >= 0) pollCommandState(conn, timeoutMs = 1500L, label = "CONTRAST") else "skip"
+                log("IMG_CONTRAST -> $clamped (wLen=$writeLen): ret=$setRet state=$st")
+            }
+        }
+    }
+
+    /**
+     * Read-Modify-Write 更新海康数字降噪与图像细节增强 (`USB_IMAGE_ENHANCEMENT`, `CS=0x02, sub=0x05`)
+     */
+    fun applyImageEnhancement(settings: HikmicroImageSettings) {
+        _imageSettings.value = settings
+        val conn = connection ?: return
+        scope.launch {
+            ctrlMutex.withLock {
+                val cs = HikmicroProtocolConstants.CS_IMAGE
+                val sub = HikmicroProtocolConstants.SUB_IMAGE_ENHANCEMENT
+                if (!switchCommand(conn, sub, cs)) return@withLock
+                val getLen = xuGetLen(conn, cs).coerceIn(0x18, 64)
+                val raw = ByteArray(getLen)
+                val n = xuGetCur(conn, cs, raw)
+                if (n < 0x18) {
+                    log("IMG_ENHANCE_ADV RMW read failed: getLen=$getLen got=$n")
+                    return@withLock
+                }
+                val valid = raw.copyOf(n)
+                val recvHeaderLen = if (isProtocolV2 && n >= 0x19) 1 else 0
+                val patched = HikmicroPackets.patchImageEnhancement(
+                    received = valid,
+                    recvHeaderLen = recvHeaderLen,
+                    noiseReduceMode = settings.noiseReduceMode,
+                    generalNoiseLevel = settings.generalNoiseLevel,
+                    frameNoiseLevel = settings.frameNoiseLevel,
+                    interFrameNoiseLevel = settings.interFrameNoiseLevel,
+                    detailEnhanceEnabled = settings.detailEnhanceEnabled,
+                    detailEnhanceLevel = settings.detailEnhanceLevel
+                ) ?: return@withLock
+                if (!switchCommand(conn, sub, cs)) return@withLock
+                val writeLen = xuGetLen(conn, cs).coerceIn(0x18, 64)
+                val sendBuf = if (writeLen == patched.size) patched else patched.copyOf(writeLen)
+                val setRet = xuSetCur(conn, cs, sendBuf)
+                val st = if (setRet >= 0) pollCommandState(conn, timeoutMs = 1500L, label = "IMG_ENHANCE") else "skip"
+                log("IMG_ENHANCE_ADV(nrMode=${settings.noiseReduceMode}, gen=${settings.generalNoiseLevel}, sp=${settings.frameNoiseLevel}, tm=${settings.interFrameNoiseLevel}, lse=${settings.detailEnhanceEnabled}/${settings.detailEnhanceLevel}): ret=$setRet state=$st")
+            }
+        }
+    }
+
+    /**
+     * Read-Modify-Write 更新海康硬件镜像与旋转 (`USB_IMAGE_VIDEO_ADJUST`, `CS=0x02, sub=0x06`)
+     */
+    fun applyVideoAdjust(imageFlipStyle: Int, corridorRotate: Boolean) {
+        val next = _imageSettings.value.copy(
+            imageFlipStyle = imageFlipStyle.coerceIn(0, 3),
+            corridorRotate = corridorRotate
+        )
+        _imageSettings.value = next
+        val conn = connection ?: return
+        scope.launch {
+            ctrlMutex.withLock {
+                val cs = HikmicroProtocolConstants.CS_IMAGE
+                val sub = HikmicroProtocolConstants.SUB_IMAGE_VIDEO_ADJUST
+                if (!switchCommand(conn, sub, cs)) return@withLock
+                val getLen = xuGetLen(conn, cs).coerceIn(0x1D, 64)
+                val raw = ByteArray(getLen)
+                val n = xuGetCur(conn, cs, raw)
+                if (n < 0x1D) {
+                    log("VIDEO_ADJUST RMW read failed: getLen=$getLen got=$n")
+                    return@withLock
+                }
+                val valid = raw.copyOf(n)
+                val recvHeaderLen = if (isProtocolV2 && n >= 0x1E) 1 else 0
+                val patched = HikmicroPackets.patchImageVideoAdjust(
+                    received = valid,
+                    recvHeaderLen = recvHeaderLen,
+                    imageFlipStyle = next.imageFlipStyle,
+                    corridorRotate = next.corridorRotate
+                ) ?: return@withLock
+                if (!switchCommand(conn, sub, cs)) return@withLock
+                val writeLen = xuGetLen(conn, cs).coerceIn(0x1D, 64)
+                val sendBuf = if (writeLen == patched.size) patched else patched.copyOf(writeLen)
+                val setRet = xuSetCur(conn, cs, sendBuf)
+                val st = if (setRet >= 0) pollCommandState(conn, timeoutMs = 1500L, label = "VIDEO_ADJUST") else "skip"
+                log("VIDEO_ADJUST(flip=${next.imageFlipStyle}, corridor=${next.corridorRotate}, hdr=$recvHeaderLen, wLen=$writeLen): ret=$setRet state=$st")
             }
         }
     }

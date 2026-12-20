@@ -122,6 +122,22 @@ data class HikmicroHardwareOsdConfig(
 )
 
 /**
+ * 海康 UVC 专属高级图像设置（严格对应 `热成像相机.apk` 图像调整页，仅 HIKMICRO 生效）
+ */
+data class HikmicroImageSettings(
+    val brightness: Int = 50,            // 0..100 (CS=0x02, sub=0x01)
+    val contrast: Int = 50,              // 0..100 (CS=0x02, sub=0x02)
+    val noiseReduceMode: Int = 1,        // 1=普通模式, 2=专家模式 (CS=0x02, sub=0x05 @ +0x01)
+    val generalNoiseLevel: Int = 50,     // 0..100 普通降噪级别 (+0x02)
+    val frameNoiseLevel: Int = 50,       // 0..100 空域降噪级别 (+0x03)
+    val interFrameNoiseLevel: Int = 50,  // 0..100 时域降噪级别 (+0x04)
+    val detailEnhanceEnabled: Boolean = false, // 0=关闭, 1=普通模式 (+0x06)
+    val detailEnhanceLevel: Int = 50,    // 0..100 细节增强等级 (+0x07)
+    val imageFlipStyle: Int = 0,         // 0=关闭, 1=左右, 2=上下, 3=中心 (CS=0x02, sub=0x06 @ +0x01)
+    val corridorRotate: Boolean = false  // 0=关闭, 1=开启 (CS=0x02, sub=0x06 @ +0x03)
+)
+
+/**
  * 海康 UVC 硬件内置伪彩色板 (`USB_IMAGE_ENHANCEMENT.byPaletteMode`, CS=0x02/sub=0x05)
  */
 enum class HikmicroHardwarePalette(val code: Int, val displayNameZh: String, val displayNameEn: String) {
@@ -381,18 +397,78 @@ object HikmicroPackets {
 
     /**
      * Read-Modify-Write 修改 `USB_IMAGE_ENHANCEMENT` (`CS=0x02, sub=0x05`, 24B 发送线格式)。
-     * - UVC 2.0 `GET_CUR` 前带 1B 状态头（总长 25B），剥头后 `send[0] = byChannelID = 1`, `send[0x05] = byPaletteMode`。
+     * - UVC 2.0 `GET_CUR` 前带 1B 状态头（总长 25B），剥头后 `send[0] = byChannelID = 1`。
+     * - 偏移已由 `libHCUSBSDK.so` `ConvertData<tagUSB_IMAGE_ENHANCEMENT>` (0x10d0cc) 证实：
+     *   +0x01 byNoiseReduceMode (1=普通, 2=专家)
+     *   +0x02 dwGeneralLevel (0..100)
+     *   +0x03 dwFrameNoiseReduceLevel (空域 0..100)
+     *   +0x04 dwInterFrameNoiseReduceLevel (时域 0..100)
+     *   +0x05 byPaletteMode
+     *   +0x06 byLSEDetailEnabled (0=关, 1=开)
+     *   +0x07 dwLSEDetailLevel (0..100)
      */
-    fun patchImageEnhancementPalette(
+    fun patchImageEnhancement(
         received: ByteArray,
-        paletteCode: Int,
-        recvHeaderLen: Int = 0
+        recvHeaderLen: Int = 0,
+        paletteCode: Int? = null,
+        noiseReduceMode: Int? = null,
+        generalNoiseLevel: Int? = null,
+        frameNoiseLevel: Int? = null,
+        interFrameNoiseLevel: Int? = null,
+        detailEnhanceEnabled: Boolean? = null,
+        detailEnhanceLevel: Int? = null
     ): ByteArray? {
         val payloadLen = 0x18
         if (recvHeaderLen < 0 || received.size < recvHeaderLen + payloadLen) return null
         val out = received.copyOfRange(recvHeaderLen, recvHeaderLen + payloadLen)
         out[0x00] = 1 // byChannelID = 1
-        out[0x05] = (paletteCode and 0xFF).toByte()
+        noiseReduceMode?.let { out[0x01] = it.coerceIn(0, 2).toByte() }
+        generalNoiseLevel?.let { out[0x02] = it.coerceIn(0, 100).toByte() }
+        frameNoiseLevel?.let { out[0x03] = it.coerceIn(0, 100).toByte() }
+        interFrameNoiseLevel?.let { out[0x04] = it.coerceIn(0, 100).toByte() }
+        paletteCode?.let { out[0x05] = (it and 0xFF).toByte() }
+        detailEnhanceEnabled?.let { out[0x06] = if (it) 1 else 0 }
+        detailEnhanceLevel?.let { out[0x07] = it.coerceIn(0, 100).toByte() }
+        return out
+    }
+
+    fun patchImageEnhancementPalette(
+        received: ByteArray,
+        paletteCode: Int,
+        recvHeaderLen: Int = 0
+    ): ByteArray? = patchImageEnhancement(
+        received = received,
+        recvHeaderLen = recvHeaderLen,
+        paletteCode = paletteCode
+    )
+
+    /**
+     * 构造 `USB_IMAGE_BRIGHTNESS` (sub=0x01) / `USB_IMAGE_CONTRAST` (sub=0x02) 的 2B 发送载荷：
+     * `[byChannelID=1, value(0..100)]`
+     */
+    fun buildSingleByteImageParam(value: Int): ByteArray {
+        return byteArrayOf(1, value.coerceIn(0, 100).toByte())
+    }
+
+    /**
+     * Read-Modify-Write 修改 `USB_IMAGE_VIDEO_ADJUST` (`CS=0x02, sub=0x06`, 29B 发送线格式)。
+     * 偏移已由 `libHCUSBSDK.so` `ConvertData<tagUSB_IMAGE_VIDEO_ADJUST>` (0x10d1c0) 证实：
+     * - `+0x00`: byChannelID (= 1)
+     * - `+0x01`: byImageFlipStyle (0=关, 1=左右, 2=上下, 3=中心)
+     * - `+0x03`: byCorridor (0=关, 1=开)
+     */
+    fun patchImageVideoAdjust(
+        received: ByteArray,
+        recvHeaderLen: Int = 0,
+        imageFlipStyle: Int? = null,
+        corridorRotate: Boolean? = null
+    ): ByteArray? {
+        val payloadLen = 0x1D // 29B
+        if (recvHeaderLen < 0 || received.size < recvHeaderLen + payloadLen) return null
+        val out = received.copyOfRange(recvHeaderLen, recvHeaderLen + payloadLen)
+        out[0x00] = 1
+        imageFlipStyle?.let { out[0x01] = it.coerceIn(0, 3).toByte() }
+        corridorRotate?.let { out[0x03] = if (it) 1 else 0 }
         return out
     }
 }

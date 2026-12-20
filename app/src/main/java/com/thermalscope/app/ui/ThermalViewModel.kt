@@ -24,6 +24,7 @@ import com.thermalscope.app.protocol.ConnectionState
 import com.thermalscope.app.protocol.DemoThermalSource
 import com.thermalscope.app.protocol.HikmicroHardwareOsdConfig
 import com.thermalscope.app.protocol.HikmicroHardwarePalette
+import com.thermalscope.app.protocol.HikmicroImageSettings
 import com.thermalscope.app.protocol.HikmicroMeasurementMode
 import com.thermalscope.app.protocol.HikmicroUsbDriver
 import com.thermalscope.app.protocol.MagnityUsbDriver
@@ -95,7 +96,8 @@ data class ThermalUiState(
     val isHikmicroActive: Boolean = false,
     val hikmicroMeasurementMode: HikmicroMeasurementMode = HikmicroMeasurementMode.APP_P2P,
     val hikmicroOsdConfig: HikmicroHardwareOsdConfig = HikmicroHardwareOsdConfig(),
-    val hikmicroHardwarePalette: HikmicroHardwarePalette = HikmicroHardwarePalette.WHITE_HOT
+    val hikmicroHardwarePalette: HikmicroHardwarePalette = HikmicroHardwarePalette.WHITE_HOT,
+    val hikmicroImageSettings: HikmicroImageSettings = HikmicroImageSettings()
 )
 
 class ThermalViewModel(application: Application) : AndroidViewModel(application) {
@@ -182,6 +184,11 @@ class ThermalViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             hikmicroDriver.hardwarePalette.collect { pal ->
                 _uiState.update { it.copy(hikmicroHardwarePalette = pal) }
+            }
+        }
+        viewModelScope.launch {
+            hikmicroDriver.imageSettings.collect { img ->
+                _uiState.update { it.copy(hikmicroImageSettings = img) }
             }
         }
         viewModelScope.launch {
@@ -717,6 +724,21 @@ class ThermalViewModel(application: Application) : AndroidViewModel(application)
     fun setHikmicroHardwarePalette(palette: HikmicroHardwarePalette) {
         _uiState.update { it.copy(hikmicroHardwarePalette = palette) }
         hikmicroDriver.setHardwarePalette(palette)
+    }
+
+    fun updateHikmicroImageSettings(
+        next: HikmicroImageSettings,
+        commitBrightness: Boolean = false,
+        commitContrast: Boolean = false,
+        commitEnhancement: Boolean = false,
+        commitVideoAdjust: Boolean = false
+    ) {
+        _uiState.update { it.copy(hikmicroImageSettings = next) }
+        if (activeVendor != ActiveCameraVendor.HIKMICRO) return
+        if (commitBrightness) hikmicroDriver.setBrightness(next.brightness)
+        if (commitContrast) hikmicroDriver.setContrast(next.contrast)
+        if (commitEnhancement) hikmicroDriver.applyImageEnhancement(next)
+        if (commitVideoAdjust) hikmicroDriver.applyVideoAdjust(next.imageFlipStyle, next.corridorRotate)
     }
 
     fun updateCorrection(params: CorrectionParams) {

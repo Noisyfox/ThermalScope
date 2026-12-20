@@ -203,4 +203,43 @@ class HikmicroProtocolTest {
         assertEquals(received[1 + 0x06], patched[0x06])
         assertEquals(received[1 + 0x17], patched[0x17])
     }
+
+    @Test
+    fun `patchImageEnhancement and patchImageVideoAdjust match libHCUSBSDK offsets`() {
+        val enhRecv = ByteArray(1 + 0x18) { 0x55 }
+        val enhPatched = HikmicroPackets.patchImageEnhancement(
+            received = enhRecv,
+            recvHeaderLen = 1,
+            noiseReduceMode = 2,
+            generalNoiseLevel = 40,
+            frameNoiseLevel = 65,
+            interFrameNoiseLevel = 70,
+            detailEnhanceEnabled = true,
+            detailEnhanceLevel = 80
+        )!!
+        assertEquals(0x18, enhPatched.size)
+        assertEquals(1.toByte(), enhPatched[0x00])
+        assertEquals(2.toByte(), enhPatched[0x01])
+        assertEquals(40.toByte(), enhPatched[0x02])
+        assertEquals(65.toByte(), enhPatched[0x03])
+        assertEquals(70.toByte(), enhPatched[0x04])
+        assertEquals(0x55.toByte(), enhPatched[0x05]) // 未改色板保持原值
+        assertEquals(1.toByte(), enhPatched[0x06])
+        assertEquals(80.toByte(), enhPatched[0x07])
+
+        assertArrayEquals(byteArrayOf(1, 75), HikmicroPackets.buildSingleByteImageParam(75))
+
+        val adjRecv = ByteArray(1 + 0x1D) { 0x33 }
+        val adjPatched = HikmicroPackets.patchImageVideoAdjust(
+            received = adjRecv,
+            recvHeaderLen = 1,
+            imageFlipStyle = 3,
+            corridorRotate = true
+        )!!
+        assertEquals(0x1D, adjPatched.size)
+        assertEquals(1.toByte(), adjPatched[0x00])
+        assertEquals(3.toByte(), adjPatched[0x01])
+        assertEquals(0x33.toByte(), adjPatched[0x02])
+        assertEquals(1.toByte(), adjPatched[0x03])
+    }
 }

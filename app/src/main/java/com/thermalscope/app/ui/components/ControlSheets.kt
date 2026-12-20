@@ -51,6 +51,7 @@ import com.thermalscope.app.R
 import com.thermalscope.app.protocol.ConnectionState
 import com.thermalscope.app.protocol.HikmicroHardwareOsdConfig
 import com.thermalscope.app.protocol.HikmicroHardwarePalette
+import com.thermalscope.app.protocol.HikmicroImageSettings
 import com.thermalscope.app.protocol.HikmicroMeasurementMode
 import com.thermalscope.app.thermal.AlarmConfig
 import com.thermalscope.app.thermal.CorrectionParams
@@ -202,6 +203,7 @@ fun UnifiedSettingsSheet(
     onSetLanguage: (AppLanguage) -> Unit,
     onSetHikmicroMeasurementMode: (HikmicroMeasurementMode) -> Unit = {},
     onUpdateHikmicroOsdConfig: (HikmicroHardwareOsdConfig) -> Unit = {},
+    onUpdateHikmicroImageSettings: (HikmicroImageSettings, Boolean, Boolean, Boolean, Boolean) -> Unit = { _, _, _, _, _ -> },
     onOpenDiagnostics: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -280,6 +282,160 @@ fun UnifiedSettingsSheet(
                         )
                     }
                 }
+                HorizontalDivider(color = ThermalBorder)
+
+                // 海康 UVC 专属高级图像调整（严格仅对 HIKMICRO 摄像头生效，对齐热成像相机.apk）
+                val imgCfg = uiState.hikmicroImageSettings
+                Text("海康硬件图像调整", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = ThermalTextSecondary)
+
+                // 亮度 & 对比度
+                Text("亮度: ${imgCfg.brightness}", fontSize = 12.sp, color = ThermalTextPrimary)
+                Slider(
+                    value = imgCfg.brightness.toFloat(),
+                    onValueChange = {
+                        onUpdateHikmicroImageSettings(imgCfg.copy(brightness = it.toInt()), false, false, false, false)
+                    },
+                    onValueChangeFinished = {
+                        onUpdateHikmicroImageSettings(uiState.hikmicroImageSettings, true, false, false, false)
+                    },
+                    valueRange = 0f..100f
+                )
+
+                Text("对比度: ${imgCfg.contrast}", fontSize = 12.sp, color = ThermalTextPrimary)
+                Slider(
+                    value = imgCfg.contrast.toFloat(),
+                    onValueChange = {
+                        onUpdateHikmicroImageSettings(imgCfg.copy(contrast = it.toInt()), false, false, false, false)
+                    },
+                    onValueChangeFinished = {
+                        onUpdateHikmicroImageSettings(uiState.hikmicroImageSettings, false, true, false, false)
+                    },
+                    valueRange = 0f..100f
+                )
+
+                // 数字降噪（普通模式 / 专家模式）
+                Text("数字降噪", fontSize = 12.sp, color = ThermalTextSecondary)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = imgCfg.noiseReduceMode == 1,
+                        onClick = {
+                            onUpdateHikmicroImageSettings(imgCfg.copy(noiseReduceMode = 1), false, false, true, false)
+                        },
+                        label = { Text("普通模式", fontSize = 12.sp) }
+                    )
+                    FilterChip(
+                        selected = imgCfg.noiseReduceMode == 2,
+                        onClick = {
+                            onUpdateHikmicroImageSettings(imgCfg.copy(noiseReduceMode = 2), false, false, true, false)
+                        },
+                        label = { Text("专家模式", fontSize = 12.sp) }
+                    )
+                }
+                if (imgCfg.noiseReduceMode == 1) {
+                    Text("降噪级别: ${imgCfg.generalNoiseLevel}", fontSize = 12.sp, color = ThermalTextPrimary)
+                    Slider(
+                        value = imgCfg.generalNoiseLevel.toFloat(),
+                        onValueChange = {
+                            onUpdateHikmicroImageSettings(imgCfg.copy(generalNoiseLevel = it.toInt()), false, false, false, false)
+                        },
+                        onValueChangeFinished = {
+                            onUpdateHikmicroImageSettings(uiState.hikmicroImageSettings, false, false, true, false)
+                        },
+                        valueRange = 0f..100f
+                    )
+                } else {
+                    Text("空域降噪级别: ${imgCfg.frameNoiseLevel}", fontSize = 12.sp, color = ThermalTextPrimary)
+                    Slider(
+                        value = imgCfg.frameNoiseLevel.toFloat(),
+                        onValueChange = {
+                            onUpdateHikmicroImageSettings(imgCfg.copy(frameNoiseLevel = it.toInt()), false, false, false, false)
+                        },
+                        onValueChangeFinished = {
+                            onUpdateHikmicroImageSettings(uiState.hikmicroImageSettings, false, false, true, false)
+                        },
+                        valueRange = 0f..100f
+                    )
+                    Text("时域降噪级别: ${imgCfg.interFrameNoiseLevel}", fontSize = 12.sp, color = ThermalTextPrimary)
+                    Slider(
+                        value = imgCfg.interFrameNoiseLevel.toFloat(),
+                        onValueChange = {
+                            onUpdateHikmicroImageSettings(imgCfg.copy(interFrameNoiseLevel = it.toInt()), false, false, false, false)
+                        },
+                        onValueChangeFinished = {
+                            onUpdateHikmicroImageSettings(uiState.hikmicroImageSettings, false, false, true, false)
+                        },
+                        valueRange = 0f..100f
+                    )
+                }
+
+                // 图像细节增强（关闭 / 普通模式 + 等级）
+                Text("图像细节增强", fontSize = 12.sp, color = ThermalTextSecondary)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = !imgCfg.detailEnhanceEnabled,
+                        onClick = {
+                            onUpdateHikmicroImageSettings(imgCfg.copy(detailEnhanceEnabled = false), false, false, true, false)
+                        },
+                        label = { Text("关闭", fontSize = 12.sp) }
+                    )
+                    FilterChip(
+                        selected = imgCfg.detailEnhanceEnabled,
+                        onClick = {
+                            onUpdateHikmicroImageSettings(imgCfg.copy(detailEnhanceEnabled = true), false, false, true, false)
+                        },
+                        label = { Text("普通模式", fontSize = 12.sp) }
+                    )
+                }
+                if (imgCfg.detailEnhanceEnabled) {
+                    Text("细节增强等级: ${imgCfg.detailEnhanceLevel}", fontSize = 12.sp, color = ThermalTextPrimary)
+                    Slider(
+                        value = imgCfg.detailEnhanceLevel.toFloat(),
+                        onValueChange = {
+                            onUpdateHikmicroImageSettings(imgCfg.copy(detailEnhanceLevel = it.toInt()), false, false, false, false)
+                        },
+                        onValueChangeFinished = {
+                            onUpdateHikmicroImageSettings(uiState.hikmicroImageSettings, false, false, true, false)
+                        },
+                        valueRange = 0f..100f
+                    )
+                }
+
+                // 硬件镜像（关闭 / 左右 / 上下 / 中心）
+                Text("硬件镜像", fontSize = 12.sp, color = ThermalTextSecondary)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    listOf(0 to "关闭", 1 to "左右", 2 to "上下", 3 to "中心").forEach { (code, label) ->
+                        FilterChip(
+                            selected = imgCfg.imageFlipStyle == code,
+                            onClick = {
+                                onUpdateHikmicroImageSettings(imgCfg.copy(imageFlipStyle = code), false, false, false, true)
+                            },
+                            label = { Text(label, fontSize = 12.sp) }
+                        )
+                    }
+                }
+
+                // 硬件旋转（走廊模式：关闭 / 开启）
+                Text("硬件旋转", fontSize = 12.sp, color = ThermalTextSecondary)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = !imgCfg.corridorRotate,
+                        onClick = {
+                            onUpdateHikmicroImageSettings(imgCfg.copy(corridorRotate = false), false, false, false, true)
+                        },
+                        label = { Text("关闭", fontSize = 12.sp) }
+                    )
+                    FilterChip(
+                        selected = imgCfg.corridorRotate,
+                        onClick = {
+                            onUpdateHikmicroImageSettings(imgCfg.copy(corridorRotate = true), false, false, false, true)
+                        },
+                        label = { Text("开启", fontSize = 12.sp) }
+                    )
+                }
+
                 HorizontalDivider(color = ThermalBorder)
             }
 

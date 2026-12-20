@@ -357,6 +357,7 @@ fun LiveThermalScreen(
             onSetLanguage = viewModel::setLanguage,
             onSetHikmicroMeasurementMode = viewModel::setHikmicroMeasurementMode,
             onUpdateHikmicroOsdConfig = viewModel::updateHikmicroOsdConfig,
+            onUpdateHikmicroImageSettings = viewModel::updateHikmicroImageSettings,
             onOpenDiagnostics = { viewModel.setActiveSheet(ActiveSheet.DIAGNOSTICS) },
             onDismiss = { viewModel.setActiveSheet(ActiveSheet.NONE) }
         )
