@@ -82,6 +82,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.thermalscope.app.R
 import com.thermalscope.app.protocol.ConnectionState
+import com.thermalscope.app.protocol.HikmicroHardwareOsdConfig
 import com.thermalscope.app.protocol.HikmicroMeasurementMode
 import com.thermalscope.app.protocol.PlanckRadiometry
 import com.thermalscope.app.thermal.RoiToolMode
@@ -170,6 +171,7 @@ fun LiveThermalScreen(
                         unit = uiState.unit,
                         showMaxMinTrace = if (isHikHwOsd) false else uiState.showMaxMinTrace,
                         showCenterCross = if (isHikHwOsd) false else uiState.showCenterCross,
+                        showTempOverlayChrome = !isHikHwOsd,
                         roiToolMode = if (isHikHwOsd && uiState.roiToolMode != RoiToolMode.SPOT) RoiToolMode.NONE else uiState.roiToolMode,
                         roiMeasurements = uiState.roiMeasurements,
                         onAddSpot = { nx, ny ->
@@ -291,6 +293,15 @@ fun LiveThermalScreen(
 
             val isHikHwOsdBar = uiState.isHikmicroActive &&
                 uiState.hikmicroMeasurementMode == HikmicroMeasurementMode.HARDWARE_OSD
+            if (isHikHwOsdBar) {
+                HikmicroHardwareOsdQuickBar(
+                    config = uiState.hikmicroOsdConfig,
+                    onUpdateConfig = { next ->
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        viewModel.updateHikmicroOsdConfig(next)
+                    }
+                )
+            }
             CameraModeStrip(
                 currentMode = uiState.roiToolMode,
                 availableModes = if (isHikHwOsdBar) listOf(RoiToolMode.NONE, RoiToolMode.SPOT) else RoiToolMode.entries,
@@ -436,6 +447,51 @@ private fun MinimalTopBar(
                 contentDescription = str(R.string.cd_settings),
                 modifier = Modifier.size(19.dp)
             )
+        }
+    }
+}
+
+@Composable
+private fun HikmicroHardwareOsdQuickBar(
+    config: HikmicroHardwareOsdConfig,
+    onUpdateConfig: (HikmicroHardwareOsdConfig) -> Unit
+) {
+    val items = listOf(
+        Triple("最高温", config.showMax) { onUpdateConfig(config.copy(showMax = !config.showMax)) },
+        Triple("最低温", config.showMin) { onUpdateConfig(config.copy(showMin = !config.showMin)) },
+        Triple("中心温", config.showCenter) { onUpdateConfig(config.copy(showCenter = !config.showCenter)) },
+        Triple("平均温", config.showAvg) { onUpdateConfig(config.copy(showAvg = !config.showAvg)) },
+        Triple("点测温", config.showSpotRois) { onUpdateConfig(config.copy(showSpotRois = !config.showSpotRois)) }
+    )
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        items.forEach { (label, active, onClick) ->
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(if (active) ThermalAccent.copy(alpha = 0.14f) else ThermalSurface)
+                    .border(
+                        width = if (active) 1.5.dp else 1.dp,
+                        color = if (active) ThermalAccent else ThermalBorder,
+                        shape = RoundedCornerShape(999.dp)
+                    )
+                    .clickable { onClick() }
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = if (active) "✓ $label" else label,
+                    fontSize = 12.sp,
+                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                    color = if (active) ThermalAccent else ThermalTextSecondary,
+                    maxLines = 1
+                )
+            }
         }
     }
 }

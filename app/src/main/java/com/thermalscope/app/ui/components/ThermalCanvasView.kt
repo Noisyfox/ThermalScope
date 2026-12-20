@@ -63,6 +63,7 @@ fun ThermalCanvasView(
     unit: TemperatureUnit,
     showMaxMinTrace: Boolean,
     showCenterCross: Boolean,
+    showTempOverlayChrome: Boolean = true,
     roiToolMode: RoiToolMode,
     roiMeasurements: List<RoiMeasurement>,
     onAddSpot: (Float, Float) -> Unit,
@@ -213,59 +214,61 @@ fun ThermalCanvasView(
             }
         }
 
-        // 右侧悬浮白色微透明细温标条
-        val colorBarBmp = remember(palette) {
-            palette.createColorBarBitmap(16, 200, vertical = true).asImageBitmap()
-        }
-        Column(
-            modifier = Modifier
-                .align(Alignment.CenterEnd)
-                .padding(end = 12.dp)
-                .shadow(4.dp, RoundedCornerShape(14.dp))
-                .background(Color.White.copy(alpha = 0.90f), RoundedCornerShape(14.dp))
-                .padding(horizontal = 6.dp, vertical = 8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(5.dp)
-        ) {
-            Text(
-                text = PlanckRadiometry.formatTemp(frame.displayMaxC, unit),
-                color = ThermalHotRed,
-                fontSize = 10.sp,
-                fontWeight = FontWeight.Bold
-            )
-            Image(
-                bitmap = colorBarBmp,
-                contentDescription = "温标色条",
-                contentScale = ContentScale.FillBounds,
+        if (showTempOverlayChrome) {
+            // 右侧悬浮白色微透明细温标条
+            val colorBarBmp = remember(palette) {
+                palette.createColorBarBitmap(16, 200, vertical = true).asImageBitmap()
+            }
+            Column(
                 modifier = Modifier
-                    .width(8.dp)
-                    .fillMaxHeight(0.36f)
-                    .clip(RoundedCornerShape(4.dp))
-            )
-            Text(
-                text = PlanckRadiometry.formatTemp(frame.displayMinC, unit),
-                color = ThermalCyan,
-                fontSize = 10.sp,
-                fontWeight = FontWeight.Bold
-            )
-        }
+                    .align(Alignment.CenterEnd)
+                    .padding(end = 12.dp)
+                    .shadow(4.dp, RoundedCornerShape(14.dp))
+                    .background(Color.White.copy(alpha = 0.90f), RoundedCornerShape(14.dp))
+                    .padding(horizontal = 6.dp, vertical = 8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Text(
+                    text = PlanckRadiometry.formatTemp(frame.displayMaxC, unit),
+                    color = ThermalHotRed,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Image(
+                    bitmap = colorBarBmp,
+                    contentDescription = "温标色条",
+                    contentScale = ContentScale.FillBounds,
+                    modifier = Modifier
+                        .width(8.dp)
+                        .fillMaxHeight(0.36f)
+                        .clip(RoundedCornerShape(4.dp))
+                )
+                Text(
+                    text = PlanckRadiometry.formatTemp(frame.displayMinC, unit),
+                    color = ThermalCyan,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
 
-        // 视口底部悬浮「高 / 中 / 低」极简白色温度胶囊
-        Row(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 14.dp)
-                .shadow(6.dp, RoundedCornerShape(16.dp))
-                .clip(RoundedCornerShape(16.dp))
-                .background(Color.White.copy(alpha = 0.93f))
-                .padding(horizontal = 18.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            InlineTempItem(str(R.string.temp_high_short), PlanckRadiometry.formatTemp(frame.stats.maxTempC, unit), ThermalHotRed)
-            InlineTempItem(str(R.string.temp_center_short), PlanckRadiometry.formatTemp(frame.stats.centerTempC, unit), ThermalTextPrimary)
-            InlineTempItem(str(R.string.temp_low_short), PlanckRadiometry.formatTemp(frame.stats.minTempC, unit), ThermalCyan)
+            // 视口底部悬浮「高 / 中 / 低」极简白色温度胶囊
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 14.dp)
+                    .shadow(6.dp, RoundedCornerShape(16.dp))
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Color.White.copy(alpha = 0.93f))
+                    .padding(horizontal = 18.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                InlineTempItem(str(R.string.temp_high_short), PlanckRadiometry.formatTemp(frame.stats.maxTempC, unit), ThermalHotRed)
+                InlineTempItem(str(R.string.temp_center_short), PlanckRadiometry.formatTemp(frame.stats.centerTempC, unit), ThermalTextPrimary)
+                InlineTempItem(str(R.string.temp_low_short), PlanckRadiometry.formatTemp(frame.stats.minTempC, unit), ThermalCyan)
+            }
         }
     }
 }
