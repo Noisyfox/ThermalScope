@@ -18,6 +18,7 @@ import com.thermalscope.app.protocol.PlanckRadiometry
 import com.thermalscope.app.thermal.CapturedPhoto
 import com.thermalscope.app.thermal.RenderedThermalFrame
 import com.thermalscope.app.thermal.RoiMeasurement
+import com.thermalscope.app.thermal.RoiShape
 import com.thermalscope.app.thermal.TemperatureUnit
 import com.thermalscope.app.thermal.ThermalPalette
 import kotlinx.coroutines.Dispatchers
@@ -46,6 +47,24 @@ object ThermalMediaStore {
         emissivity: Float
     ): Uri? = withContext(Dispatchers.IO) {
         val annotated = composeAnnotatedBitmap(frame, palette, unit, roiMeasurements, emissivity)
+        return@withContext writeBitmapToGallery(context, annotated)
+    }
+
+    /**
+     * 直接保存海康 UVC 硬件 OSD 原画（按长边 1280 严格等比放大，不叠加第二套 App 水印/色标）
+     */
+    suspend fun saveRawUvcSnapshot(
+        context: Context,
+        srcBitmap: Bitmap
+    ): Uri? = withContext(Dispatchers.IO) {
+        val (outW, outH) = computeAspectPreservingSize(srcBitmap.width, srcBitmap.height, longEdge = 1280)
+        val scaled = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(scaled)
+        canvas.drawBitmap(srcBitmap, null, Rect(0, 0, outW, outH), Paint(Paint.FILTER_BITMAP_FLAG))
+        return@withContext writeBitmapToGallery(context, scaled)
+    }
+
+    private fun writeBitmapToGallery(context: Context, bitmap: Bitmap): Uri? {
         val fileName = "IR_${fileFmt.format(Date())}.jpg"
         val resolver = context.contentResolver
 
@@ -58,10 +77,13 @@ object ThermalMediaStore {
             }
         }
 
-        val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return@withContext null
-        try {
+        val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: run {
+            bitmap.recycle()
+            return null
+        }
+        return try {
             resolver.openOutputStream(uri)?.use { os ->
-                annotated.compress(Bitmap.CompressFormat.JPEG, 94, os)
+                bitmap.compress(Bitmap.CompressFormat.JPEG, 94, os)
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 val done = ContentValues().apply {
@@ -74,7 +96,21 @@ object ThermalMediaStore {
             resolver.delete(uri, null, null)
             null
         } finally {
-            annotated.recycle()
+            bitmap.recycle()
+        }
+    }
+
+    private fun computeAspectPreservingSize(srcW: Int, srcH: Int, longEdge: Int = 1280): Pair<Int, Int> {
+        val safeW = srcW.coerceAtLeast(1)
+        val safeH = srcH.coerceAtLeast(1)
+        return if (safeW >= safeH) {
+            val outW = longEdge
+            val outH = (longEdge * safeH.toFloat() / safeW.toFloat()).toInt().coerceAtLeast(1)
+            outW to outH
+        } else {
+            val outH = longEdge
+            val outW = (longEdge * safeW.toFloat() / safeH.toFloat()).toInt().coerceAtLeast(1)
+            outW to outH
         }
     }
 
@@ -159,12 +195,11 @@ object ThermalMediaStore {
         rois: List<RoiMeasurement>,
         emissivity: Float
     ): Bitmap {
-        val outW = 1280
-        val outH = (outW * frame.height.toFloat() / frame.width.toFloat()).toInt().coerceIn(720, 1440)
+        val (outW, outH) = computeAspectPreservingSize(frame.width, frame.height, longEdge = 1280)
         val result = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(result)
 
-        // 绘制放大后的热图
+        // 绘制严格等比放大后的热图
         val imgPaint = Paint(Paint.FILTER_BITMAP_FLAG)
         canvas.drawBitmap(frame.bitmap, null, Rect(0, 0, outW, outH), imgPaint)
 
@@ -227,15 +262,63 @@ object ThermalMediaStore {
         drawCross(frame.stats.maxNx, frame.stats.maxNy, Color.RED, PlanckRadiometry.formatTemp(frame.stats.maxTempC, unit))
         drawCross(frame.stats.minNx, frame.stats.minNy, Color.CYAN, PlanckRadiometry.formatTemp(frame.stats.minTempC, unit))
 
-        // ROI 标注
+        // ROI 图形（点 / 线 / 框）与标注
+        val roiPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.YELLOW
+            strokeWidth = 3.5f
+            style = Paint.Style.STROKE
+        }
+        val roiFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.YELLOW
+            style = Paint.Style.FILL
+        }
         rois.forEach { m ->
             textPaint.color = Color.YELLOW
-            canvas.drawText(
-                "${m.shape.label}: ${PlanckRadiometry.formatTemp(m.maxTempC, unit)}",
-                m.maxNx * outW + 10f,
-                m.maxNy * outH + 28f,
-                textPaint
-            )
+            when (val shape = m.shape) {
+                is RoiShape.Spot -> {
+                    val sx = shape.nx * outW
+                    val sy = shape.ny * outH
+                    canvas.drawCircle(sx, sy, 8f, roiPaint)
+                    canvas.drawCircle(sx, sy, 3f, roiFillPaint)
+                    canvas.drawText(
+                        "${shape.label}: ${PlanckRadiometry.formatTemp(m.maxTempC, unit)}",
+                        sx + 14f,
+                        sy - 10f,
+                        textPaint
+                    )
+                }
+                is RoiShape.Line -> {
+                    val x1 = shape.nx1 * outW
+                    val y1 = shape.ny1 * outH
+                    val x2 = shape.nx2 * outW
+                    val y2 = shape.ny2 * outH
+                    canvas.drawLine(x1, y1, x2, y2, roiPaint)
+                    canvas.drawCircle(x1, y1, 5f, roiFillPaint)
+                    canvas.drawCircle(x2, y2, 5f, roiFillPaint)
+                    val mx = m.maxNx * outW
+                    val my = m.maxNy * outH
+                    canvas.drawCircle(mx, my, 7f, roiPaint)
+                    canvas.drawText(
+                        "${shape.label}: Max ${PlanckRadiometry.formatTemp(m.maxTempC, unit)} / Min ${PlanckRadiometry.formatTemp(m.minTempC, unit)}",
+                        ((x1 + x2) * 0.5f + 10f).coerceAtMost(outW - 280f),
+                        ((y1 + y2) * 0.5f - 10f).coerceAtLeast(80f),
+                        textPaint
+                    )
+                }
+                is RoiShape.Rect -> {
+                    val l = shape.left * outW
+                    val t = shape.top * outH
+                    val r = shape.right * outW
+                    val b = shape.bottom * outH
+                    canvas.drawRect(l, t, r, b, roiPaint)
+                    canvas.drawText(
+                        "${shape.label}: Max ${PlanckRadiometry.formatTemp(m.maxTempC, unit)} / Avg ${PlanckRadiometry.formatTemp(m.avgTempC, unit)}",
+                        l.coerceAtMost(outW - 300f),
+                        (t - 10f).coerceAtLeast(80f),
+                        textPaint
+                    )
+                }
+            }
         }
 
         return result

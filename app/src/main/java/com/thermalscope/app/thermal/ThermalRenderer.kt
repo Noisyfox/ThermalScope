@@ -102,7 +102,7 @@ object ThermalRenderer {
         )
     }
 
-    private fun applyTransform(
+    fun applyTransform(
         src: FloatArray,
         w: Int,
         h: Int,
