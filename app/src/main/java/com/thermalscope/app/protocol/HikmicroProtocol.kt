@@ -111,14 +111,13 @@ enum class HikmicroMeasurementMode {
 }
 
 /**
- * 海康硬件 OSD 极速模式下的叠加项与点测温开关
+ * 海康硬件 OSD 极速模式下的相机叠加项
  */
 data class HikmicroHardwareOsdConfig(
     val showMax: Boolean = true,
     val showMin: Boolean = true,
     val showCenter: Boolean = true,
-    val showAvg: Boolean = false,
-    val showSpotRois: Boolean = true
+    val showAvg: Boolean = false
 )
 
 /**
@@ -391,6 +390,34 @@ object HikmicroPackets {
         }
         // 注：实机日志证实 V5.5.10 的 byReflectiveEnable=0 且 dwReflectiveTemperature=1100（带固件基数偏移，非 tempC*10），
         // 为避免错误覆盖导致测温整体偏移，此处保留相机原始反射温度字段不动。
+        return out
+    }
+
+    /**
+     * 参考 APK 的中心点开关使用 USB_TEMPERATURE_CORRECT (2040/2041)，
+     * 独立于 BASIC_PARAM 的长度。SDK 两种线格式为 24B / 28B，UVC 2.0 回包可带 1B 状态头。
+     */
+    fun patchTemperatureCorrectOverlay(received: ByteArray, isProtocolV2: Boolean, enabled: Boolean): ByteArray? {
+        val header = when (received.size) {
+            24, 28 -> 0
+            25, 29 -> if (isProtocolV2) 1 else return null
+            else -> return null
+        }
+        val out = received.copyOfRange(header, received.size)
+        out[0] = 1 // byChannelID
+        out[2] = if (enabled) 1 else 0 // byStreamOverlay
+        if (enabled) {
+            out[1] = 1 // byEnabled
+            // 相机坐标范围为 0..1000。实测参考 APK 写入的 (555, 555) 会使十字偏离画面中心。
+            val bb = ByteBuffer.wrap(out).order(ByteOrder.LITTLE_ENDIAN)
+            if (out.size == 28) {
+                bb.putInt(0x10, 500)
+                bb.putInt(0x14, 500)
+            } else {
+                bb.putShort(0x10, 500)
+                bb.putShort(0x12, 500)
+            }
+        }
         return out
     }
 

@@ -191,6 +191,66 @@ class HikmicroProtocolTest {
     }
 
     @Test
+    fun `center overlay uses TEMPERATURE_CORRECT and preserves calibration with or without a status header`() {
+        assertArrayEquals(
+            byteArrayOf(0x03, 0x06),
+            HikmicroPackets.buildSwitchCommandPayload(
+                HikmicroProtocolConstants.SUB_THERM_TEMP_CORRECT,
+                HikmicroProtocolConstants.CS_THERMOMETRY
+            )
+        )
+        for (size in listOf(24, 28)) {
+            val payload = ByteArray(size) { (it + 10).toByte() }
+            payload[0] = 1
+            payload[1] = 0
+            payload[2] = 0
+            payload[3] = 1
+            for (v2 in listOf(false, true)) {
+                val received = if (v2) byteArrayOf(0) + payload else payload
+                val original = received.copyOf()
+                val on = HikmicroPackets.patchTemperatureCorrectOverlay(received, v2, enabled = true)!!
+                assertArrayEquals(original, received)
+                val coordinates = if (size == 28) {
+                    byteArrayOf(-12, 1, 0, 0, -12, 1, 0, 0)
+                } else {
+                    byteArrayOf(-12, 1, -12, 1)
+                }
+                val expected = payload.copyOf()
+                expected[1] = 1
+                expected[2] = 1
+                coordinates.copyInto(expected, 0x10)
+                assertArrayEquals(expected, on)
+                val off = HikmicroPackets.patchTemperatureCorrectOverlay(on, v2, enabled = false)!!
+                expected[2] = 0
+                assertArrayEquals(expected, off)
+            }
+        }
+    }
+
+    @Test
+    fun `center overlay matches the real 2BDF 0101 response and does not change calibration`() {
+        val raw = byteArrayOf(
+            1, 1, 1, 0, 95, 0, 0, 0, 0x96.toByte(), 0, 0, 0, 0x63, 1, 0, 0,
+            0x2b, 2, 0, 0, 0x2b, 2, 0, 0, 0xe8.toByte(), 3, 0, 0
+        )
+        val off = HikmicroPackets.patchTemperatureCorrectOverlay(raw, true, enabled = false)!!
+        assertArrayEquals(raw.copyOf().apply { this[2] = 0 }, off)
+        val on = HikmicroPackets.patchTemperatureCorrectOverlay(raw, true, enabled = true)!!
+        val bb = ByteBuffer.wrap(on).order(ByteOrder.LITTLE_ENDIAN)
+        assertEquals(500, bb.getInt(0x10))
+        assertEquals(500, bb.getInt(0x14))
+        assertEquals(1000, bb.getInt(0x18))
+    }
+
+    @Test
+    fun `center overlay rejects incomplete or unknown temperature correction packets`() {
+        for (size in listOf(0, 3, 23, 26, 27, 30, 32, 47)) {
+            assertNull(HikmicroPackets.patchTemperatureCorrectOverlay(ByteArray(size), true, true))
+        }
+        assertNull(HikmicroPackets.patchTemperatureCorrectOverlay(ByteArray(25), false, true))
+    }
+
+    @Test
     fun `patchImageEnhancementPalette strips 1B UVC20 recv header and updates offset 0x05`() {
         val received = ByteArray(1 + 0x18) { idx -> (idx + 10).toByte() }
         val patched = HikmicroPackets.patchImageEnhancementPalette(received, HikmicroHardwarePalette.IRONBOW_1.code, recvHeaderLen = 1)

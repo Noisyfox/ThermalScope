@@ -112,10 +112,6 @@ class HikmicroUsbDriver(
     private val _imageSettings = MutableStateFlow(HikmicroImageSettings())
     val imageSettings: StateFlow<HikmicroImageSettings> = _imageSettings.asStateFlow()
 
-    /** 固件 BASIC_PARAM 长度是否包含中心温开关字段 (offset 0x2C)；V5.5.10 32B 固件不含此字段 */
-    private val _supportsCenterTempOsd = MutableStateFlow(false)
-    val supportsCenterTempOsd: StateFlow<Boolean> = _supportsCenterTempOsd.asStateFlow()
-
     fun log(msg: String) {
         logBuffer.log(msg, pinnedToSession = false)
     }
@@ -307,7 +303,6 @@ class HikmicroUsbDriver(
         manualFfcActive = false
         lastP2pFreezeState = false
         _isFfcRunning.value = false
-        _supportsCenterTempOsd.value = false
     }
 
     private fun claimWithRetry(conn: UsbDeviceConnection, iface: UsbInterface): Boolean {
@@ -733,10 +728,32 @@ class HikmicroUsbDriver(
         }
     }
 
-    /**
-     * Read-Modify-Write 更新海康 `USB_THERMOMETRY_BASIC_PARAM` (`CS=0x03, sub=0x01`)：
-     * 严格对齐 UVC 2.0 读写头差异（GET_CUR 前带 1B 状态头共 48B，SET_CUR 无状态头按 GET_LEN 写 47B）
-     */
+    /** 中心点使用独立的 0x06 子命令，32B BASIC_PARAM 固件也可控制。调用方持有 ctrlMutex。 */
+    private suspend fun applyCenterTempOverlay(conn: UsbDeviceConnection, enabled: Boolean) {
+        val cs = HikmicroProtocolConstants.CS_THERMOMETRY
+        val sub = HikmicroProtocolConstants.SUB_THERM_TEMP_CORRECT
+        if (!switchCommand(conn, sub, cs)) return
+        val len = xuGetLen(conn, cs)
+        if (len !in 24..29) {
+            log("TEMP_CORRECT unexpected length=$len")
+            return
+        }
+        val raw = ByteArray(len)
+        val n = xuGetCur(conn, cs, raw)
+        val patched = HikmicroPackets.patchTemperatureCorrectOverlay(raw, isProtocolV2, enabled)
+        if (n != len || patched == null) {
+            log("TEMP_CORRECT invalid response: len=$len read=$n")
+            return
+        }
+        val header = n - patched.size
+        if (patched.contentEquals(raw.copyOfRange(header, n))) return
+        if (!switchCommand(conn, sub, cs)) return
+        val ret = xuSetCur(conn, cs, patched)
+        val state = if (ret == patched.size) pollCommandState(conn, timeoutMs = 1500L, label = "TEMP_CORRECT") else "skip"
+        log("TEMP_CORRECT center=$enabled hdr=$header len=${patched.size} ret=$ret state=$state")
+    }
+
+    /** 更新基础测温参数，切换 OSD 时同步中心点叠加。 */
     fun applyThermometryBasicParam(
         osdOverlay: Boolean? = null,
         osdConfig: HikmicroHardwareOsdConfig? = null,
@@ -746,6 +763,9 @@ class HikmicroUsbDriver(
         val conn = connection ?: return
         scope.launch {
             ctrlMutex.withLock {
+                if (osdOverlay != null) {
+                    applyCenterTempOverlay(conn, osdOverlay && (osdConfig ?: HikmicroHardwareOsdConfig()).showCenter)
+                }
                 val cs = HikmicroProtocolConstants.CS_THERMOMETRY
                 val sub = HikmicroProtocolConstants.SUB_THERM_BASIC_PARAM
                 if (!switchCommand(conn, sub, cs)) return@withLock
@@ -758,8 +778,6 @@ class HikmicroUsbDriver(
                 }
                 val valid = raw.copyOf(n)
                 val recvHeaderLen = if (isProtocolV2 && (n == 0x21 || n == 0x30)) 1 else 0
-                val payloadLen = valid.size - recvHeaderLen
-                _supportsCenterTempOsd.value = payloadLen > 0x2C
                 val patched = HikmicroPackets.patchBasicParamBytes(
                     received = valid,
                     recvHeaderLen = recvHeaderLen,

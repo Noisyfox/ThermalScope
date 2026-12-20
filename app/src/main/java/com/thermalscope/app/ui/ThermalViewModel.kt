@@ -97,8 +97,7 @@ data class ThermalUiState(
     val hikmicroMeasurementMode: HikmicroMeasurementMode = HikmicroMeasurementMode.APP_P2P,
     val hikmicroOsdConfig: HikmicroHardwareOsdConfig = HikmicroHardwareOsdConfig(),
     val hikmicroHardwarePalette: HikmicroHardwarePalette = HikmicroHardwarePalette.WHITE_HOT,
-    val hikmicroImageSettings: HikmicroImageSettings = HikmicroImageSettings(),
-    val hikmicroSupportsCenterTempOsd: Boolean = false
+    val hikmicroImageSettings: HikmicroImageSettings = HikmicroImageSettings()
 )
 
 class ThermalViewModel(application: Application) : AndroidViewModel(application) {
@@ -193,11 +192,6 @@ class ThermalViewModel(application: Application) : AndroidViewModel(application)
             }
         }
         viewModelScope.launch {
-            hikmicroDriver.supportsCenterTempOsd.collect { supported ->
-                _uiState.update { it.copy(hikmicroSupportsCenterTempOsd = supported) }
-            }
-        }
-        viewModelScope.launch {
             driver.isFfcRunning.collect { running ->
                 if (activeVendor != ActiveCameraVendor.HIKMICRO) {
                     _uiState.update { it.copy(isFfcRunning = running) }
@@ -241,7 +235,7 @@ class ThermalViewModel(application: Application) : AndroidViewModel(application)
                 val st = _uiState.value
                 if (st.isPaused || activeVendor != ActiveCameraVendor.HIKMICRO) return@collect
                 if (st.hikmicroMeasurementMode == HikmicroMeasurementMode.HARDWARE_OSD &&
-                    (!st.hikmicroOsdConfig.showSpotRois || st.rois.none { it is RoiShape.Spot })
+                    st.rois.none { it is RoiShape.Spot }
                 ) return@collect
                 // FFC 冻结帧不覆盖有效温度矩阵，避免快门瞬间误导测温与误触发高温报警
                 if (frame.isFreezeData) return@collect
@@ -453,7 +447,7 @@ class ThermalViewModel(application: Application) : AndroidViewModel(application)
 
         val isHwOsd = st.hikmicroMeasurementMode == HikmicroMeasurementMode.HARDWARE_OSD
         val activeRois = if (isHwOsd) {
-            if (st.hikmicroOsdConfig.showSpotRois) st.rois.filterIsInstance<RoiShape.Spot>() else emptyList()
+            st.rois.filterIsInstance<RoiShape.Spot>()
         } else {
             st.rois
         }
@@ -664,7 +658,6 @@ class ThermalViewModel(application: Application) : AndroidViewModel(application)
     private fun syncHikmicroSpotPollingFlag(state: ThermalUiState) {
         hikmicroDriver.needP2pForSpotInHwOsd =
             state.hikmicroMeasurementMode == HikmicroMeasurementMode.HARDWARE_OSD &&
-            state.hikmicroOsdConfig.showSpotRois &&
             state.rois.any { it is RoiShape.Spot }
     }
 
@@ -681,8 +674,8 @@ class ThermalViewModel(application: Application) : AndroidViewModel(application)
             st.copy(
                 hikmicroMeasurementMode = mode,
                 roiToolMode = nextTool,
-                roiMeasurements = if (mode == HikmicroMeasurementMode.HARDWARE_OSD && !st.hikmicroOsdConfig.showSpotRois) {
-                    emptyList()
+                roiMeasurements = if (mode == HikmicroMeasurementMode.HARDWARE_OSD) {
+                    st.roiMeasurements.filter { it.shape is RoiShape.Spot }
                 } else {
                     st.roiMeasurements
                 }
@@ -702,18 +695,8 @@ class ThermalViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun updateHikmicroOsdConfig(config: HikmicroHardwareOsdConfig) {
-        _uiState.update { st ->
-            st.copy(
-                hikmicroOsdConfig = config,
-                roiMeasurements = if (st.hikmicroMeasurementMode == HikmicroMeasurementMode.HARDWARE_OSD && !config.showSpotRois) {
-                    emptyList()
-                } else {
-                    st.roiMeasurements
-                }
-            )
-        }
+        _uiState.update { it.copy(hikmicroOsdConfig = config) }
         val updated = _uiState.value
-        syncHikmicroSpotPollingFlag(updated)
         hikmicroDriver.log("UI HikmicroOsdConfig -> $config")
         if (activeVendor == ActiveCameraVendor.HIKMICRO &&
             updated.hikmicroMeasurementMode == HikmicroMeasurementMode.HARDWARE_OSD

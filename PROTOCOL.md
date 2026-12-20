@@ -150,7 +150,7 @@
 | `wIndex` | `(unitId << 8) \| ifaceNum`（默认 `0x0A00`） | 同左 | 同左 |
 
 - **协议版本探测 (`CS = 0x04`)**：先 `GET_LEN`，再 `GET_CUR`；返回 `"2.0\0"` 表示 v2.0 协议。
-- **命令切换 (`CS = 0x05`)**：`SET_CUR` 写入 2 字节 `[subCmd, targetCS]`，切换后续 `GET_LEN` / `GET_CUR` / `SET_CUR` 所针对的子命令。
+- **命令切换 (`CS = 0x05`)**：`SET_CUR` 写入 2 字节 `[targetCS, subCmd]`，切换后续 `GET_LEN` / `GET_CUR` / `SET_CUR` 所针对的子命令。
 
 ### 4.3 关键 Control Selector 与子命令表
 
@@ -162,6 +162,7 @@
 | `0x0300` (`0x03`) | `0x01` | `2030/2031` | `USB_THERMOMETRY_BASIC_PARAM` 基础测温参数 |
 | `0x0300` (`0x03`) | `0x02` | `2032/2033` | `USB_THERMOMETRY_MODE` 测温模式 |
 | `0x0300` (`0x03`) | `0x05` | `2038/2039` | `USB_THERMAL_STREAM_PARAM` 视频流编码类型（1B `byVideoCodingType`） |
+| `0x0300` (`0x03`) | `0x06` | `2040/2041` | `USB_TEMPERATURE_CORRECT` 中心点测温叠加（去除接收状态头后 `+0x02 byStreamOverlay`，0 关、1 开。开启时从 `+0x10` 写入中心坐标 (500, 500)，24B 包用两个 u16_le，28B 包用两个 u32_le） |
 | `0x0300` (`0x03`) | `0x09` | `2046` | `USB_JPEGPIC_WITH_APPENDDATA` JPEG 图像 + 全帧 P2P 温度矩阵 |
 | `0x0300` (`0x03`) | `0x0A` | `2047` | `USB_ROI_MAX_TEMPERATURE_SEARCH` 区域最高温检索 |
 | `0x0300` (`0x03`) | `0x0B` | `2048/2049` | `USB_P2P_PARAM` 全屏测温参数 |

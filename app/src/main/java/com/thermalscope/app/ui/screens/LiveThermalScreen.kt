@@ -296,7 +296,6 @@ fun LiveThermalScreen(
             if (isHikHwOsdBar) {
                 HikmicroHardwareOsdQuickBar(
                     config = uiState.hikmicroOsdConfig,
-                    supportsCenterTemp = uiState.hikmicroSupportsCenterTempOsd,
                     onUpdateConfig = { next ->
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         viewModel.updateHikmicroOsdConfig(next)
@@ -456,17 +455,13 @@ private fun MinimalTopBar(
 @Composable
 private fun HikmicroHardwareOsdQuickBar(
     config: HikmicroHardwareOsdConfig,
-    supportsCenterTemp: Boolean,
     onUpdateConfig: (HikmicroHardwareOsdConfig) -> Unit
 ) {
     val items = buildList {
         add(Triple("最高温", config.showMax) { onUpdateConfig(config.copy(showMax = !config.showMax)) })
         add(Triple("最低温", config.showMin) { onUpdateConfig(config.copy(showMin = !config.showMin)) })
-        if (supportsCenterTemp) {
-            add(Triple("中心温", config.showCenter) { onUpdateConfig(config.copy(showCenter = !config.showCenter)) })
-        }
+        add(Triple("中心点测温", config.showCenter) { onUpdateConfig(config.copy(showCenter = !config.showCenter)) })
         add(Triple("平均温", config.showAvg) { onUpdateConfig(config.copy(showAvg = !config.showAvg)) })
-        add(Triple("点测温", config.showSpotRois) { onUpdateConfig(config.copy(showSpotRois = !config.showSpotRois)) })
     }
     Row(
         modifier = Modifier
