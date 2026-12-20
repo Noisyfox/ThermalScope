@@ -250,7 +250,7 @@ fun UnifiedSettingsSheet(
                 }
                 if (uiState.hikmicroMeasurementMode == HikmicroMeasurementMode.HARDWARE_OSD) {
                     val osdCfg = uiState.hikmicroOsdConfig
-                    Text("硬件 OSD 叠加项与点测温", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = ThermalTextSecondary)
+                    Text("硬件 OSD 叠加项", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = ThermalTextSecondary)
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -265,22 +265,15 @@ fun UnifiedSettingsSheet(
                             onClick = { onUpdateHikmicroOsdConfig(osdCfg.copy(showMin = !osdCfg.showMin)) },
                             label = { Text("最低温", fontSize = 12.sp) }
                         )
-                        if (uiState.hikmicroSupportsCenterTempOsd) {
-                            FilterChip(
-                                selected = osdCfg.showCenter,
-                                onClick = { onUpdateHikmicroOsdConfig(osdCfg.copy(showCenter = !osdCfg.showCenter)) },
-                                label = { Text("中心温", fontSize = 12.sp) }
-                            )
-                        }
+                        FilterChip(
+                            selected = osdCfg.showCenter,
+                            onClick = { onUpdateHikmicroOsdConfig(osdCfg.copy(showCenter = !osdCfg.showCenter)) },
+                            label = { Text("中心点测温", fontSize = 12.sp) }
+                        )
                         FilterChip(
                             selected = osdCfg.showAvg,
                             onClick = { onUpdateHikmicroOsdConfig(osdCfg.copy(showAvg = !osdCfg.showAvg)) },
                             label = { Text("平均温", fontSize = 12.sp) }
-                        )
-                        FilterChip(
-                            selected = osdCfg.showSpotRois,
-                            onClick = { onUpdateHikmicroOsdConfig(osdCfg.copy(showSpotRois = !osdCfg.showSpotRois)) },
-                            label = { Text("已设点测温", fontSize = 12.sp) }
                         )
                     }
                 }

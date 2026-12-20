@@ -44,9 +44,10 @@ object ThermalMediaStore {
         palette: ThermalPalette,
         unit: TemperatureUnit,
         roiMeasurements: List<RoiMeasurement>,
-        emissivity: Float
+        emissivity: Float,
+        showCenterCross: Boolean
     ): Uri? = withContext(Dispatchers.IO) {
-        val annotated = composeAnnotatedBitmap(frame, palette, unit, roiMeasurements, emissivity)
+        val annotated = composeAnnotatedBitmap(frame, palette, unit, roiMeasurements, emissivity, showCenterCross)
         return@withContext writeBitmapToGallery(context, annotated)
     }
 
@@ -193,7 +194,8 @@ object ThermalMediaStore {
         palette: ThermalPalette,
         unit: TemperatureUnit,
         rois: List<RoiMeasurement>,
-        emissivity: Float
+        emissivity: Float,
+        showCenterCross: Boolean
     ): Bitmap {
         val (outW, outH) = computeAspectPreservingSize(frame.width, frame.height, longEdge = 1280)
         val result = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
@@ -237,13 +239,14 @@ object ThermalMediaStore {
 
         // 顶部状态条
         canvas.drawRect(0f, 0f, outW.toFloat(), 58f, bgPaint)
+        val centerTemp = PlanckRadiometry.formatTemp(frame.stats.centerTempC, unit)
         val summary = "Max: ${PlanckRadiometry.formatTemp(frame.stats.maxTempC, unit)}   " +
             "Min: ${PlanckRadiometry.formatTemp(frame.stats.minTempC, unit)}   " +
-            "Center: ${PlanckRadiometry.formatTemp(frame.stats.centerTempC, unit)}   " +
+            "Center: $centerTemp   " +
             "ε=${String.format(Locale.US, "%.2f", emissivity)}"
         canvas.drawText(summary, 24f, 39f, textPaint)
 
-        // 最高温 / 最低温十字标记
+        // 最高温 / 最低温 / 中心点十字标记
         val markerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             strokeWidth = 3f
             style = Paint.Style.STROKE
@@ -261,6 +264,7 @@ object ThermalMediaStore {
 
         drawCross(frame.stats.maxNx, frame.stats.maxNy, Color.RED, PlanckRadiometry.formatTemp(frame.stats.maxTempC, unit))
         drawCross(frame.stats.minNx, frame.stats.minNy, Color.CYAN, PlanckRadiometry.formatTemp(frame.stats.minTempC, unit))
+        if (showCenterCross) drawCross(0.5f, 0.5f, Color.WHITE, centerTemp)
 
         // ROI 图形（点 / 线 / 框）与标注
         val roiPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
