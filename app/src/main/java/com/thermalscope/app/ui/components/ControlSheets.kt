@@ -49,6 +49,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.thermalscope.app.R
 import com.thermalscope.app.protocol.ConnectionState
+import com.thermalscope.app.protocol.HikmicroHardwareOsdConfig
+import com.thermalscope.app.protocol.HikmicroHardwarePalette
+import com.thermalscope.app.protocol.HikmicroMeasurementMode
 import com.thermalscope.app.thermal.AlarmConfig
 import com.thermalscope.app.thermal.CorrectionParams
 import com.thermalscope.app.thermal.DEFAULT_EMISSIVITY_PRESETS
@@ -75,6 +78,9 @@ import java.util.Locale
 fun PaletteSheet(
     current: ThermalPalette,
     onSelect: (ThermalPalette) -> Unit,
+    isHikmicroActive: Boolean = false,
+    currentHikmicroPalette: HikmicroHardwarePalette = HikmicroHardwarePalette.WHITE_HOT,
+    onSelectHikmicroPalette: (HikmicroHardwarePalette) -> Unit = {},
     onDismiss: () -> Unit
 ) {
     ModalBottomSheet(
@@ -83,6 +89,50 @@ fun PaletteSheet(
         containerColor = ThermalSurface
     ) {
         Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+            if (isHikmicroActive) {
+                Text("海康 UVC 硬件色板", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = ThermalTextPrimary)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "UVC 预览直出相机原画，切换将直接下发至模组硬件",
+                    fontSize = 12.sp,
+                    color = ThermalTextSecondary
+                )
+                Spacer(Modifier.height(12.dp))
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(3),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.heightIn(max = 360.dp)
+                ) {
+                    items(HikmicroHardwarePalette.entries) { hwPal ->
+                        val selected = hwPal == currentHikmicroPalette
+                        Column(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(ThermalBg)
+                                .border(
+                                    width = if (selected) 2.dp else 1.dp,
+                                    color = if (selected) ThermalAccent else ThermalBorder,
+                                    shape = RoundedCornerShape(12.dp)
+                                )
+                                .clickable { onSelectHikmicroPalette(hwPal) }
+                                .padding(vertical = 12.dp, horizontal = 8.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                text = hwPal.displayNameZh,
+                                fontSize = 13.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (selected) ThermalAccent else ThermalTextPrimary,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(20.dp))
+                return@Column
+            }
+
             Text(str(R.string.sheet_palette_title), fontSize = 17.sp, fontWeight = FontWeight.Bold, color = ThermalTextPrimary)
             Spacer(Modifier.height(12.dp))
             LazyVerticalGrid(
@@ -150,6 +200,8 @@ fun UnifiedSettingsSheet(
     onToggleCenter: () -> Unit,
     onSetAutoFfcMinutes: (Int) -> Unit,
     onSetLanguage: (AppLanguage) -> Unit,
+    onSetHikmicroMeasurementMode: (HikmicroMeasurementMode) -> Unit = {},
+    onUpdateHikmicroOsdConfig: (HikmicroHardwareOsdConfig) -> Unit = {},
     onOpenDiagnostics: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -178,6 +230,57 @@ fun UnifiedSettingsSheet(
                 OutlinedButton(onClick = onOpenDiagnostics) {
                     Text(str(R.string.btn_device_logs), fontSize = 12.sp, color = ThermalTextPrimary)
                 }
+            }
+
+            if (uiState.isHikmicroActive) {
+                Text("海康 UVC 测温模式", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = ThermalTextSecondary)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = uiState.hikmicroMeasurementMode == HikmicroMeasurementMode.APP_P2P,
+                        onClick = { onSetHikmicroMeasurementMode(HikmicroMeasurementMode.APP_P2P) },
+                        label = { Text("App 精准测温 (点/线/框)", fontSize = 12.sp) }
+                    )
+                    FilterChip(
+                        selected = uiState.hikmicroMeasurementMode == HikmicroMeasurementMode.HARDWARE_OSD,
+                        onClick = { onSetHikmicroMeasurementMode(HikmicroMeasurementMode.HARDWARE_OSD) },
+                        label = { Text("硬件 OSD 极速 (原画)", fontSize = 12.sp) }
+                    )
+                }
+                if (uiState.hikmicroMeasurementMode == HikmicroMeasurementMode.HARDWARE_OSD) {
+                    val osdCfg = uiState.hikmicroOsdConfig
+                    Text("硬件 OSD 叠加项与点测温", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = ThermalTextSecondary)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        FilterChip(
+                            selected = osdCfg.showMax,
+                            onClick = { onUpdateHikmicroOsdConfig(osdCfg.copy(showMax = !osdCfg.showMax)) },
+                            label = { Text("最高温", fontSize = 12.sp) }
+                        )
+                        FilterChip(
+                            selected = osdCfg.showMin,
+                            onClick = { onUpdateHikmicroOsdConfig(osdCfg.copy(showMin = !osdCfg.showMin)) },
+                            label = { Text("最低温", fontSize = 12.sp) }
+                        )
+                        FilterChip(
+                            selected = osdCfg.showCenter,
+                            onClick = { onUpdateHikmicroOsdConfig(osdCfg.copy(showCenter = !osdCfg.showCenter)) },
+                            label = { Text("中心温", fontSize = 12.sp) }
+                        )
+                        FilterChip(
+                            selected = osdCfg.showAvg,
+                            onClick = { onUpdateHikmicroOsdConfig(osdCfg.copy(showAvg = !osdCfg.showAvg)) },
+                            label = { Text("平均温", fontSize = 12.sp) }
+                        )
+                        FilterChip(
+                            selected = osdCfg.showSpotRois,
+                            onClick = { onUpdateHikmicroOsdConfig(osdCfg.copy(showSpotRois = !osdCfg.showSpotRois)) },
+                            label = { Text("已设点测温", fontSize = 12.sp) }
+                        )
+                    }
+                }
+                HorizontalDivider(color = ThermalBorder)
             }
 
             // 1. 图像增强与方向
@@ -469,8 +572,13 @@ fun DiagnosticsSheet(
                     )
                 }
                 uiState.renderedFrame?.let { f ->
+                    val diagLine = if (f.fpaTempC.isNaN() || f.shutterTempC.isNaN()) {
+                        "FPS: ${"%.1f".format(uiState.fps)}  |  FPA: N/A  |  Shutter: N/A"
+                    } else {
+                        str(R.string.diag_fps_temps, uiState.fps, f.fpaTempC, f.shutterTempC)
+                    }
                     Text(
-                        str(R.string.diag_fps_temps, uiState.fps, f.fpaTempC, f.shutterTempC),
+                        diagLine,
                         fontSize = 12.sp,
                         color = ThermalAccent
                     )

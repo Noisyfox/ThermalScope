@@ -82,6 +82,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.thermalscope.app.R
 import com.thermalscope.app.protocol.ConnectionState
+import com.thermalscope.app.protocol.HikmicroMeasurementMode
 import com.thermalscope.app.protocol.PlanckRadiometry
 import com.thermalscope.app.thermal.RoiToolMode
 import com.thermalscope.app.ui.ActiveSheet
@@ -160,14 +161,16 @@ fun LiveThermalScreen(
                 contentAlignment = Alignment.Center
             ) {
                 val frame = uiState.renderedFrame
+                val isHikHwOsd = uiState.isHikmicroActive &&
+                    uiState.hikmicroMeasurementMode == HikmicroMeasurementMode.HARDWARE_OSD
                 if (frame != null) {
                     ThermalCanvasView(
                         frame = frame,
                         palette = uiState.palette,
                         unit = uiState.unit,
-                        showMaxMinTrace = uiState.showMaxMinTrace,
-                        showCenterCross = uiState.showCenterCross,
-                        roiToolMode = uiState.roiToolMode,
+                        showMaxMinTrace = if (isHikHwOsd) false else uiState.showMaxMinTrace,
+                        showCenterCross = if (isHikHwOsd) false else uiState.showCenterCross,
+                        roiToolMode = if (isHikHwOsd && uiState.roiToolMode != RoiToolMode.SPOT) RoiToolMode.NONE else uiState.roiToolMode,
                         roiMeasurements = uiState.roiMeasurements,
                         onAddSpot = { nx, ny ->
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -286,8 +289,11 @@ fun LiveThermalScreen(
                 }
             }
 
+            val isHikHwOsdBar = uiState.isHikmicroActive &&
+                uiState.hikmicroMeasurementMode == HikmicroMeasurementMode.HARDWARE_OSD
             CameraModeStrip(
                 currentMode = uiState.roiToolMode,
+                availableModes = if (isHikHwOsdBar) listOf(RoiToolMode.NONE, RoiToolMode.SPOT) else RoiToolMode.entries,
                 hasRois = uiState.rois.isNotEmpty(),
                 onSelectMode = {
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -320,6 +326,9 @@ fun LiveThermalScreen(
         ActiveSheet.PALETTE -> PaletteSheet(
             current = uiState.palette,
             onSelect = viewModel::setPalette,
+            isHikmicroActive = uiState.isHikmicroActive,
+            currentHikmicroPalette = uiState.hikmicroHardwarePalette,
+            onSelectHikmicroPalette = viewModel::setHikmicroHardwarePalette,
             onDismiss = { viewModel.setActiveSheet(ActiveSheet.NONE) }
         )
         ActiveSheet.PARAMS, ActiveSheet.ENHANCEMENT -> UnifiedSettingsSheet(
@@ -335,6 +344,8 @@ fun LiveThermalScreen(
             onToggleCenter = viewModel::toggleCenterCross,
             onSetAutoFfcMinutes = viewModel::setAutoFfcMinutes,
             onSetLanguage = viewModel::setLanguage,
+            onSetHikmicroMeasurementMode = viewModel::setHikmicroMeasurementMode,
+            onUpdateHikmicroOsdConfig = viewModel::updateHikmicroOsdConfig,
             onOpenDiagnostics = { viewModel.setActiveSheet(ActiveSheet.DIAGNOSTICS) },
             onDismiss = { viewModel.setActiveSheet(ActiveSheet.NONE) }
         )
@@ -433,11 +444,12 @@ private fun MinimalTopBar(
 @Composable
 private fun CameraModeStrip(
     currentMode: RoiToolMode,
+    availableModes: List<RoiToolMode> = RoiToolMode.entries,
     hasRois: Boolean,
     onSelectMode: (RoiToolMode) -> Unit,
     onClearRois: () -> Unit
 ) {
-    val selectedIndex = RoiToolMode.entries.indexOf(currentMode).coerceAtLeast(0)
+    val selectedIndex = availableModes.indexOf(currentMode).coerceAtLeast(0)
 
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -457,7 +469,7 @@ private fun CameraModeStrip(
                 )
             }
         ) {
-            RoiToolMode.entries.forEach { mode ->
+            availableModes.forEach { mode ->
                 val selected = currentMode == mode
                 Tab(
                     selected = selected,

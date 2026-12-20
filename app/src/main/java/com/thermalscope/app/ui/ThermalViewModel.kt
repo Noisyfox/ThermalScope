@@ -22,6 +22,9 @@ import androidx.lifecycle.viewModelScope
 import com.thermalscope.app.R
 import com.thermalscope.app.protocol.ConnectionState
 import com.thermalscope.app.protocol.DemoThermalSource
+import com.thermalscope.app.protocol.HikmicroHardwareOsdConfig
+import com.thermalscope.app.protocol.HikmicroHardwarePalette
+import com.thermalscope.app.protocol.HikmicroMeasurementMode
 import com.thermalscope.app.protocol.HikmicroUsbDriver
 import com.thermalscope.app.protocol.MagnityUsbDriver
 import com.thermalscope.app.protocol.PlanckRadiometry
@@ -88,7 +91,11 @@ data class ThermalUiState(
     val statusBanner: String? = null,
     val captureFlashTick: Long = 0L,
     val galleryPhotos: List<CapturedPhoto> = emptyList(),
-    val protocolLogs: List<String> = emptyList()
+    val protocolLogs: List<String> = emptyList(),
+    val isHikmicroActive: Boolean = false,
+    val hikmicroMeasurementMode: HikmicroMeasurementMode = HikmicroMeasurementMode.APP_P2P,
+    val hikmicroOsdConfig: HikmicroHardwareOsdConfig = HikmicroHardwareOsdConfig(),
+    val hikmicroHardwarePalette: HikmicroHardwarePalette = HikmicroHardwarePalette.WHITE_HOT
 )
 
 class ThermalViewModel(application: Application) : AndroidViewModel(application) {
@@ -129,6 +136,10 @@ class ThermalViewModel(application: Application) : AndroidViewModel(application)
     private var latestShutterTempC: Float = 25f
     private var latestFrameIndex: Int = 0
     @Volatile
+    private var latestUvcBitmap: Bitmap? = null
+    @Volatile
+    private var latestUvcFrameIndex: Int = 0
+    @Volatile
     private var lastHikmicroP2pMs: Long = 0L
 
     init {
@@ -149,14 +160,28 @@ class ThermalViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             hikmicroDriver.connectionState.collect { state ->
                 if (activeVendor == ActiveCameraVendor.HIKMICRO) {
-                    _uiState.update { it.copy(connectionState = state) }
+                    _uiState.update { it.copy(connectionState = state, isHikmicroActive = true) }
                     if (state is ConnectionState.Streaming) {
                         stopDemoMode()
                         restartAutoFfcTimer()
+                        val st = _uiState.value
+                        hikmicroDriver.measurementMode = st.hikmicroMeasurementMode
+                        syncHikmicroSpotPollingFlag(st)
+                        hikmicroDriver.applyThermometryBasicParam(
+                            osdOverlay = (st.hikmicroMeasurementMode == HikmicroMeasurementMode.HARDWARE_OSD),
+                            osdConfig = st.hikmicroOsdConfig,
+                            emissivity = st.correction.emissivity,
+                            reflectedTempC = st.correction.ambientTempC
+                        )
                     } else {
                         autoFfcJob?.cancel()
                     }
                 }
+            }
+        }
+        viewModelScope.launch {
+            hikmicroDriver.hardwarePalette.collect { pal ->
+                _uiState.update { it.copy(hikmicroHardwarePalette = pal) }
             }
         }
         viewModelScope.launch {
@@ -191,6 +216,8 @@ class ThermalViewModel(application: Application) : AndroidViewModel(application)
             hikmicroDriver.videoFrames.collect { vFrame ->
                 val st = _uiState.value
                 if (st.isPaused || activeVendor != ActiveCameraVendor.HIKMICRO) return@collect
+                latestUvcBitmap = vFrame.bitmap
+                latestUvcFrameIndex = vFrame.frameIndex
                 // 始终以 25-30 FPS 实时渲染 UVC MJPEG 视频流（并将当前伪彩色板 LUT 实时映射到视频帧），
                 // 同时融合最新的 P2P 全帧校准温度矩阵用于极值、ROI、报警与色标显示，彻底告别 2 FPS 卡顿。
                 processUvcVideoFrame(vFrame.bitmap, vFrame.width, vFrame.height, vFrame.frameIndex)
@@ -200,14 +227,13 @@ class ThermalViewModel(application: Application) : AndroidViewModel(application)
             hikmicroDriver.tempFrames.collect { frame ->
                 val st = _uiState.value
                 if (st.isPaused || activeVendor != ActiveCameraVendor.HIKMICRO) return@collect
-                val corrected = if (st.correction.emissivity < 0.999f) {
-                    FloatArray(frame.tempsC.size) { i ->
-                        PlanckRadiometry.fixTemperature(frame.tempsC[i], st.correction)
-                    }
-                } else {
-                    frame.tempsC
-                }
-                latestRawTempsC = corrected
+                if (st.hikmicroMeasurementMode == HikmicroMeasurementMode.HARDWARE_OSD &&
+                    (!st.hikmicroOsdConfig.showSpotRois || st.rois.none { it is RoiShape.Spot })
+                ) return@collect
+                // FFC 冻结帧不覆盖有效温度矩阵，避免快门瞬间误导测温与误触发高温报警
+                if (frame.isFreezeData) return@collect
+                // 海康 P2P 温度已由相机固件按 BASIC_PARAM 校准输出，不再做手机端二次普朗克修正
+                latestRawTempsC = frame.tempsC
                 latestSrcW = frame.width
                 latestSrcH = frame.height
                 latestFrameIndex = frame.frameIndex
@@ -215,11 +241,11 @@ class ThermalViewModel(application: Application) : AndroidViewModel(application)
                 // 若当前没有任何实时 UVC 视频帧（兜底），则用 P2P 矩阵渲染
                 if (_uiState.value.renderedFrame == null) {
                     processTemperatureFrame(
-                        tempsC = corrected,
+                        tempsC = frame.tempsC,
                         srcW = frame.width,
                         srcH = frame.height,
-                        fpaTempC = 0f,
-                        shutterTempC = 0f,
+                        fpaTempC = Float.NaN,
+                        shutterTempC = Float.NaN,
                         frameIndex = frame.frameIndex
                     )
                 }
@@ -319,10 +345,12 @@ class ThermalViewModel(application: Application) : AndroidViewModel(application)
         if (hikmicroDriver.isSupportedDevice(device)) {
             driver.disconnect()
             activeVendor = ActiveCameraVendor.HIKMICRO
+            _uiState.update { it.copy(isHikmicroActive = true) }
             hikmicroDriver.connect(device, force = force)
         } else {
             hikmicroDriver.disconnect()
             activeVendor = ActiveCameraVendor.MAGNITY
+            _uiState.update { it.copy(isHikmicroActive = false) }
             driver.connect(device)
         }
     }
@@ -333,6 +361,7 @@ class ThermalViewModel(application: Application) : AndroidViewModel(application)
             hikmicroDriver.disconnect()
             if (activeVendor == ActiveCameraVendor.HIKMICRO) {
                 activeVendor = ActiveCameraVendor.NONE
+                _uiState.update { it.copy(isHikmicroActive = false) }
             }
             showBannerRes(R.string.msg_usb_detached)
         } else if (driver.isSupportedDevice(device)) {
@@ -350,6 +379,7 @@ class ThermalViewModel(application: Application) : AndroidViewModel(application)
         driver.disconnect()
         hikmicroDriver.disconnect()
         activeVendor = ActiveCameraVendor.NONE
+        _uiState.update { it.copy(isHikmicroActive = false) }
         driver.log("启动内置模拟热源 (256x192 @ 25Hz)")
         _uiState.update { it.copy(isDemoMode = true, isPaused = false) }
         demoJob = viewModelScope.launch(Dispatchers.Default) {
@@ -385,50 +415,76 @@ class ThermalViewModel(application: Application) : AndroidViewModel(application)
         srcBitmap: Bitmap,
         width: Int,
         height: Int,
-        frameIndex: Int
+        frameIndex: Int,
+        updateFps: Boolean = true
     ) {
         val st = _uiState.value
+        // UVC 预览一律直出相机原画（仅做旋转/镜像，不做 App 端二次着色，避免偏色与染花硬件 OSD）
         val transformed = applyImageTransform(srcBitmap, st.transform)
         val outW = transformed.width
         val outH = transformed.height
-        val coloredBitmap = recolorUvcBitmap(transformed, st.palette)
 
-        val now = System.currentTimeMillis()
-        lastFrameTimes.addLast(now)
-        while (lastFrameTimes.size > 20) lastFrameTimes.removeFirst()
-        val fps = if (lastFrameTimes.size >= 2) {
-            val dt = (lastFrameTimes.last() - lastFrameTimes.first()).coerceAtLeast(1L)
-            (lastFrameTimes.size - 1) * 1000f / dt
-        } else 0f
+        val fps = if (updateFps) {
+            val now = System.currentTimeMillis()
+            synchronized(lastFrameTimes) {
+                lastFrameTimes.addLast(now)
+                while (lastFrameTimes.size > 20) lastFrameTimes.removeFirst()
+                if (lastFrameTimes.size >= 2) {
+                    val dt = (lastFrameTimes.last() - lastFrameTimes.first()).coerceAtLeast(1L)
+                    (lastFrameTimes.size - 1) * 1000f / dt
+                } else 0f
+            }
+        } else {
+            st.fps
+        }
 
-        val temps = latestRawTempsC
+        val isHwOsd = st.hikmicroMeasurementMode == HikmicroMeasurementMode.HARDWARE_OSD
+        val activeRois = if (isHwOsd) {
+            if (st.hikmicroOsdConfig.showSpotRois) st.rois.filterIsInstance<RoiShape.Spot>() else emptyList()
+        } else {
+            st.rois
+        }
+        val temps = if (isHwOsd && activeRois.isEmpty()) null else latestRawTempsC
         val hasTemps = temps != null && latestSrcW > 0 && latestSrcH > 0 && temps.size >= latestSrcW * latestSrcH
-        val tempW = if (hasTemps) latestSrcW else outW
-        val tempH = if (hasTemps) latestSrcH else outH
-        val safeTemps = if (hasTemps) temps!! else FloatArray(0)
-        val stats = if (hasTemps) {
+        val transformedTemps = if (hasTemps) {
+            ThermalRenderer.applyTransform(temps!!, latestSrcW, latestSrcH, st.transform)
+        } else {
+            null
+        }
+        val tempW = transformedTemps?.first ?: outW
+        val tempH = transformedTemps?.second ?: outH
+        val safeTemps = transformedTemps?.third ?: FloatArray(0)
+        val stats = if (transformedTemps != null) {
             computeSimpleStats(safeTemps, tempW, tempH)
         } else {
             ThermalFrameStats(0f, 0f, 0f, 0f, 0.5f, 0.5f, 0.5f, 0.5f)
         }
-        val measurements = if (hasTemps) {
-            RoiCalculator.measureAll(st.rois, safeTemps, tempW, tempH)
+        val measurements = if (transformedTemps != null && activeRois.isNotEmpty()) {
+            RoiCalculator.measureAll(activeRois, safeTemps, tempW, tempH)
         } else {
             emptyList()
         }
-        val alarmTriggered = hasTemps && st.alarm.enabled &&
+        val alarmTriggered = transformedTemps != null && st.alarm.enabled &&
             (stats.maxTempC >= st.alarm.highThresholdC || stats.minTempC <= st.alarm.lowThresholdC)
 
+        if (alarmTriggered && st.alarm.vibrateOnAlarm) {
+            val now = System.currentTimeMillis()
+            if (now - lastAlarmVibrateMs > 2000L) {
+                lastAlarmVibrateMs = now
+                triggerAlarmVibration()
+            }
+        }
+
         val rendered = RenderedThermalFrame(
-            bitmap = coloredBitmap,
+            bitmap = transformed,
             width = outW,
             height = outH,
             temperaturesC = safeTemps,
             stats = stats,
             displayMinC = stats.minTempC,
             displayMaxC = stats.maxTempC,
-            fpaTempC = 0f,
-            shutterTempC = 0f,
+            fpaTempC = Float.NaN,
+            shutterTempC = Float.NaN,
             frameIndex = frameIndex
         )
         _uiState.update {
@@ -439,27 +495,6 @@ class ThermalViewModel(application: Application) : AndroidViewModel(application)
                 isAlarmTriggered = alarmTriggered
             )
         }
-    }
-
-    /**
-     * 将 UVC 视频帧亮度按当前伪彩色板 LUT 实时着色（~1ms 级别，保证 25–30 FPS 流畅切换 13 种色板）
-     */
-    private fun recolorUvcBitmap(src: Bitmap, palette: ThermalPalette): Bitmap {
-        if (palette == ThermalPalette.GRAY_WHITE_HOT) return src
-        val w = src.width
-        val h = src.height
-        val pixels = IntArray(w * h)
-        src.getPixels(pixels, 0, w, 0, 0, w, h)
-        val lut = palette.lut
-        for (i in pixels.indices) {
-            val c = pixels[i]
-            val r = (c shr 16) and 0xFF
-            val g = (c shr 8) and 0xFF
-            val b = c and 0xFF
-            val luma = ((r * 77 + g * 150 + b * 29) shr 8).coerceIn(0, 255)
-            pixels[i] = lut[luma]
-        }
-        return Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888)
     }
 
     private fun applyImageTransform(src: Bitmap, transform: ImageTransform): Bitmap {
@@ -520,14 +555,25 @@ class ThermalViewModel(application: Application) : AndroidViewModel(application)
         latestFrameIndex = frameIndex
 
         val now = System.currentTimeMillis()
-        lastFrameTimes.addLast(now)
-        while (lastFrameTimes.size > 20) lastFrameTimes.removeFirst()
-        val fps = if (lastFrameTimes.size >= 2) {
-            val dt = (lastFrameTimes.last() - lastFrameTimes.first()).coerceAtLeast(1L)
-            (lastFrameTimes.size - 1) * 1000f / dt
-        } else 0f
+        val fps = synchronized(lastFrameTimes) {
+            lastFrameTimes.addLast(now)
+            while (lastFrameTimes.size > 20) lastFrameTimes.removeFirst()
+            if (lastFrameTimes.size >= 2) {
+                val dt = (lastFrameTimes.last() - lastFrameTimes.first()).coerceAtLeast(1L)
+                (lastFrameTimes.size - 1) * 1000f / dt
+            } else 0f
+        }
 
         renderLatestFrame(fpsOverride = fps)
+    }
+
+    private fun refreshCurrentView() {
+        val uvcBmp = latestUvcBitmap
+        if (activeVendor == ActiveCameraVendor.HIKMICRO && uvcBmp != null && !uvcBmp.isRecycled) {
+            processUvcVideoFrame(uvcBmp, uvcBmp.width, uvcBmp.height, latestUvcFrameIndex, updateFps = false)
+        } else {
+            renderLatestFrame()
+        }
     }
 
     private fun renderLatestFrame(fpsOverride: Float? = null) {
@@ -593,7 +639,7 @@ class ThermalViewModel(application: Application) : AndroidViewModel(application)
         if (activeVendor == ActiveCameraVendor.HIKMICRO) {
             hikmicroDriver.log("UI Palette -> ${palette.name} (hasP2p=${latestRawTempsC != null}, paused=${_uiState.value.isPaused})")
         }
-        if (_uiState.value.isPaused) viewModelScope.launch(Dispatchers.Default) { renderLatestFrame() }
+        if (_uiState.value.isPaused) viewModelScope.launch(Dispatchers.Default) { refreshCurrentView() }
     }
 
     fun setUnit(unit: TemperatureUnit) {
@@ -601,14 +647,93 @@ class ThermalViewModel(application: Application) : AndroidViewModel(application)
         _uiState.update { it.copy(unit = unit) }
     }
 
+    private fun syncHikmicroSpotPollingFlag(state: ThermalUiState) {
+        hikmicroDriver.needP2pForSpotInHwOsd =
+            state.hikmicroMeasurementMode == HikmicroMeasurementMode.HARDWARE_OSD &&
+            state.hikmicroOsdConfig.showSpotRois &&
+            state.rois.any { it is RoiShape.Spot }
+    }
+
+    fun setHikmicroMeasurementMode(mode: HikmicroMeasurementMode) {
+        hikmicroDriver.measurementMode = mode
+        _uiState.update { st ->
+            val nextTool = if (mode == HikmicroMeasurementMode.HARDWARE_OSD &&
+                (st.roiToolMode == RoiToolMode.LINE || st.roiToolMode == RoiToolMode.RECT)
+            ) {
+                RoiToolMode.NONE
+            } else {
+                st.roiToolMode
+            }
+            st.copy(
+                hikmicroMeasurementMode = mode,
+                roiToolMode = nextTool,
+                roiMeasurements = if (mode == HikmicroMeasurementMode.HARDWARE_OSD && !st.hikmicroOsdConfig.showSpotRois) {
+                    emptyList()
+                } else {
+                    st.roiMeasurements
+                }
+            )
+        }
+        val updated = _uiState.value
+        syncHikmicroSpotPollingFlag(updated)
+        hikmicroDriver.log("UI MeasurementMode -> $mode (osdCfg=${updated.hikmicroOsdConfig})")
+        if (activeVendor == ActiveCameraVendor.HIKMICRO) {
+            hikmicroDriver.applyThermometryBasicParam(
+                osdOverlay = (mode == HikmicroMeasurementMode.HARDWARE_OSD),
+                osdConfig = updated.hikmicroOsdConfig,
+                emissivity = updated.correction.emissivity,
+                reflectedTempC = updated.correction.ambientTempC
+            )
+        }
+    }
+
+    fun updateHikmicroOsdConfig(config: HikmicroHardwareOsdConfig) {
+        _uiState.update { st ->
+            st.copy(
+                hikmicroOsdConfig = config,
+                roiMeasurements = if (st.hikmicroMeasurementMode == HikmicroMeasurementMode.HARDWARE_OSD && !config.showSpotRois) {
+                    emptyList()
+                } else {
+                    st.roiMeasurements
+                }
+            )
+        }
+        val updated = _uiState.value
+        syncHikmicroSpotPollingFlag(updated)
+        hikmicroDriver.log("UI HikmicroOsdConfig -> $config")
+        if (activeVendor == ActiveCameraVendor.HIKMICRO &&
+            updated.hikmicroMeasurementMode == HikmicroMeasurementMode.HARDWARE_OSD
+        ) {
+            hikmicroDriver.applyThermometryBasicParam(
+                osdOverlay = true,
+                osdConfig = config,
+                emissivity = updated.correction.emissivity,
+                reflectedTempC = updated.correction.ambientTempC
+            )
+        }
+        if (updated.isPaused) viewModelScope.launch(Dispatchers.Default) { refreshCurrentView() }
+    }
+
+    fun setHikmicroHardwarePalette(palette: HikmicroHardwarePalette) {
+        _uiState.update { it.copy(hikmicroHardwarePalette = palette) }
+        hikmicroDriver.setHardwarePalette(palette)
+    }
+
     fun updateCorrection(params: CorrectionParams) {
         prefs.saveCorrection(params)
         _uiState.update { it.copy(correction = params) }
+        if (activeVendor == ActiveCameraVendor.HIKMICRO) {
+            hikmicroDriver.applyThermometryBasicParam(
+                osdOverlay = null,
+                emissivity = params.emissivity,
+                reflectedTempC = params.ambientTempC
+            )
+        }
     }
 
     fun updateEnhancement(config: EnhancementConfig) {
         _uiState.update { it.copy(enhancement = config) }
-        if (_uiState.value.isPaused) viewModelScope.launch(Dispatchers.Default) { renderLatestFrame() }
+        if (_uiState.value.isPaused) viewModelScope.launch(Dispatchers.Default) { refreshCurrentView() }
     }
 
     fun updateAlarm(config: AlarmConfig) {
@@ -620,21 +745,21 @@ class ThermalViewModel(application: Application) : AndroidViewModel(application)
         val next = _uiState.value.transform.copy(rotationDegrees = (_uiState.value.transform.rotationDegrees + 90) % 360)
         prefs.saveTransform(next)
         _uiState.update { it.copy(transform = next) }
-        if (_uiState.value.isPaused) viewModelScope.launch(Dispatchers.Default) { renderLatestFrame() }
+        if (_uiState.value.isPaused) viewModelScope.launch(Dispatchers.Default) { refreshCurrentView() }
     }
 
     fun toggleFlipHorizontal() {
         val next = _uiState.value.transform.copy(flipHorizontal = !_uiState.value.transform.flipHorizontal)
         prefs.saveTransform(next)
         _uiState.update { it.copy(transform = next) }
-        if (_uiState.value.isPaused) viewModelScope.launch(Dispatchers.Default) { renderLatestFrame() }
+        if (_uiState.value.isPaused) viewModelScope.launch(Dispatchers.Default) { refreshCurrentView() }
     }
 
     fun toggleFlipVertical() {
         val next = _uiState.value.transform.copy(flipVertical = !_uiState.value.transform.flipVertical)
         prefs.saveTransform(next)
         _uiState.update { it.copy(transform = next) }
-        if (_uiState.value.isPaused) viewModelScope.launch(Dispatchers.Default) { renderLatestFrame() }
+        if (_uiState.value.isPaused) viewModelScope.launch(Dispatchers.Default) { refreshCurrentView() }
     }
 
     fun toggleMaxMinTrace() {
@@ -657,7 +782,8 @@ class ThermalViewModel(application: Application) : AndroidViewModel(application)
         _uiState.update { st ->
             if (st.rois.size >= 8) st else st.copy(rois = st.rois + shape)
         }
-        viewModelScope.launch(Dispatchers.Default) { renderLatestFrame() }
+        syncHikmicroSpotPollingFlag(_uiState.value)
+        viewModelScope.launch(Dispatchers.Default) { refreshCurrentView() }
     }
 
     fun createSpotRoi(nx: Float, ny: Float) {
@@ -695,11 +821,13 @@ class ThermalViewModel(application: Application) : AndroidViewModel(application)
 
     fun removeRoi(id: String) {
         _uiState.update { st -> st.copy(rois = st.rois.filterNot { it.id == id }) }
-        viewModelScope.launch(Dispatchers.Default) { renderLatestFrame() }
+        syncHikmicroSpotPollingFlag(_uiState.value)
+        viewModelScope.launch(Dispatchers.Default) { refreshCurrentView() }
     }
 
     fun clearAllRois() {
         _uiState.update { it.copy(rois = emptyList(), roiMeasurements = emptyList()) }
+        syncHikmicroSpotPollingFlag(_uiState.value)
     }
 
     fun setActiveSheet(sheet: ActiveSheet) {
@@ -722,15 +850,64 @@ class ThermalViewModel(application: Application) : AndroidViewModel(application)
         }
         // 触发相机快门白闪动效
         _uiState.update { it.copy(captureFlashTick = System.currentTimeMillis()) }
-        viewModelScope.launch {
-            val uri = ThermalMediaStore.saveThermalSnapshot(
-                context = getApplication(),
-                frame = frame,
-                palette = st.palette,
-                unit = st.unit,
-                roiMeasurements = st.roiMeasurements,
-                emissivity = st.correction.emissivity
-            )
+        viewModelScope.launch(Dispatchers.Default) {
+            var captureSrc = "magnity"
+            var captureSize = "${frame.width}x${frame.height}"
+            val uri = if (activeVendor == ActiveCameraVendor.HIKMICRO) {
+                if (st.hikmicroMeasurementMode == HikmicroMeasurementMode.HARDWARE_OSD) {
+                    captureSrc = "rawUvc(hwOsd)"
+                    // 硬件 OSD 极速模式：直出保存当前 UVC 原画（已含相机 25fps OSD，不叠加第二套水印）
+                    ThermalMediaStore.saveRawUvcSnapshot(getApplication(), frame.bitmap)
+                } else {
+                    // App 精准测温模式：优先走同步抓拍拿到同一时刻的真实全屏温度矩阵 (120x160 float32) 渲染保存
+                    val sync = if (!st.isPaused) hikmicroDriver.captureSynchronizedFrame() else null
+                    val matrixTemps = sync?.tempsC ?: latestRawTempsC
+                    val matrixW = sync?.width ?: latestSrcW
+                    val matrixH = sync?.height ?: latestSrcH
+                    if (matrixTemps != null && matrixW > 0 && matrixH > 0 && matrixTemps.size >= matrixW * matrixH) {
+                        captureSrc = if (sync != null) "syncMatrix(freeze=${sync.isFreezeData})" else "cachedMatrix"
+                        val renderedFromMatrix = ThermalRenderer.render(
+                            rawTempsC = matrixTemps,
+                            srcWidth = matrixW,
+                            srcHeight = matrixH,
+                            palette = st.palette,
+                            enhancement = st.enhancement,
+                            transform = st.transform,
+                            fpaTempC = Float.NaN,
+                            shutterTempC = Float.NaN,
+                            frameIndex = frame.frameIndex
+                        )
+                        captureSize = "${renderedFromMatrix.width}x${renderedFromMatrix.height}"
+                        val rois = RoiCalculator.measureAll(st.rois, renderedFromMatrix.temperaturesC, renderedFromMatrix.width, renderedFromMatrix.height)
+                        try {
+                            ThermalMediaStore.saveThermalSnapshot(
+                                context = getApplication(),
+                                frame = renderedFromMatrix,
+                                palette = st.palette,
+                                unit = st.unit,
+                                roiMeasurements = rois,
+                                emissivity = st.correction.emissivity
+                            )
+                        } finally {
+                            renderedFromMatrix.bitmap.recycle()
+                        }
+                    } else {
+                        captureSrc = "fallbackRawUvc"
+                        ThermalMediaStore.saveRawUvcSnapshot(getApplication(), frame.bitmap)
+                    }
+                }
+            } else {
+                ThermalMediaStore.saveThermalSnapshot(
+                    context = getApplication(),
+                    frame = frame,
+                    palette = st.palette,
+                    unit = st.unit,
+                    roiMeasurements = st.roiMeasurements,
+                    emissivity = st.correction.emissivity
+                )
+            }
+            val capMsg = "Capture(vendor=$activeVendor, mode=${st.hikmicroMeasurementMode}, paused=${st.isPaused}, src=$captureSrc, size=$captureSize, rois=${st.rois.size}) -> ${if (uri != null) "OK($uri)" else "FAILED"}"
+            if (activeVendor == ActiveCameraVendor.HIKMICRO) hikmicroDriver.log(capMsg) else driver.log(capMsg)
             if (uri != null) {
                 showBannerRes(R.string.msg_saved_ok)
                 refreshGallery()
@@ -766,6 +943,16 @@ class ThermalViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun onAppLifecycleChanged(event: String) {
+        val st = _uiState.value
+        val msg = "Activity lifecycle -> $event (vendor=$activeVendor, state=${st.connectionState::class.simpleName}, paused=${st.isPaused})"
+        when (activeVendor) {
+            ActiveCameraVendor.HIKMICRO -> hikmicroDriver.log(msg)
+            ActiveCameraVendor.MAGNITY -> driver.log(msg)
+            ActiveCameraVendor.NONE -> driver.log(msg)
+        }
+    }
+
     fun clearLogs() {
         driver.clearLogs()
         hikmicroDriver.clearLogs()
@@ -795,11 +982,15 @@ class ThermalViewModel(application: Application) : AndroidViewModel(application)
             android.Manifest.permission.CAMERA
         ) == android.content.pm.PackageManager.PERMISSION_GRANTED
         sb.appendLine("CameraPermission: $camGranted")
+        val st = _uiState.value
         sb.appendLine("ActiveVendor: $activeVendor")
-        sb.appendLine("ConnectionState: ${_uiState.value.connectionState}")
-        sb.appendLine("FPS: ${"%.1f".format(_uiState.value.fps)}")
-        _uiState.value.renderedFrame?.let { f ->
-            sb.appendLine("Frame: ${f.width}x${f.height}, fpa=${f.fpaTempC}C, shutter=${f.shutterTempC}C, idx=${f.frameIndex}")
+        sb.appendLine("ConnectionState: ${formatConnectionState(st.connectionState)}")
+        sb.appendLine("FPS: ${"%.1f".format(st.fps)}")
+        sb.appendLine("UIState: paused=${st.isPaused}, hikMode=${st.hikmicroMeasurementMode}, hikPal=${st.hikmicroHardwarePalette.name}(${st.hikmicroHardwarePalette.code}), appPal=${st.palette.name}, rot=${st.transform.rotationDegrees}, flipH=${st.transform.flipHorizontal}, flipV=${st.transform.flipVertical}, eps=${st.correction.emissivity}, amb=${st.correction.ambientTempC}C, rois=${st.rois.size}")
+        st.renderedFrame?.let { f ->
+            val fpaStr = if (f.fpaTempC.isNaN()) "N/A" else "${"%.1f".format(f.fpaTempC)}C"
+            val shStr = if (f.shutterTempC.isNaN()) "N/A" else "${"%.1f".format(f.shutterTempC)}C"
+            sb.appendLine("Frame: ${f.width}x${f.height}, p2p=${latestSrcW}x${latestSrcH}, fpa=$fpaStr, shutter=$shStr, idx=${f.frameIndex}")
         }
 
         sb.appendLine()
@@ -832,15 +1023,34 @@ class ThermalViewModel(application: Application) : AndroidViewModel(application)
             }
         }
 
-        val combinedLogs = (driver.protocolLogs.value + hikmicroDriver.protocolLogs.value).sorted()
+        val sessionLogs = (driver.snapshotSessionLogs() + hikmicroDriver.snapshotSessionLogs())
+            .sortedWith(compareBy({ it.timestampMs }, { it.seq }))
+        sb.appendLine()
+        sb.appendLine("=== Session Handshake Logs (${sessionLogs.size}) ===")
+        if (sessionLogs.isEmpty()) {
+            sb.appendLine("(empty)")
+        } else {
+            sessionLogs.forEach { sb.appendLine(it.formatted) }
+        }
+
+        val combinedLogs = (driver.snapshotRuntimeLogs() + hikmicroDriver.snapshotRuntimeLogs())
+            .sortedWith(compareBy({ it.timestampMs }, { it.seq }))
         sb.appendLine()
         sb.appendLine("=== Protocol Logs (${combinedLogs.size}) ===")
         if (combinedLogs.isEmpty()) {
             sb.appendLine("(empty)")
         } else {
-            combinedLogs.forEach { sb.appendLine(it) }
+            combinedLogs.forEach { sb.appendLine(it.formatted) }
         }
         return sb.toString()
+    }
+
+    private fun formatConnectionState(state: ConnectionState): String = when (state) {
+        is ConnectionState.Streaming -> {
+            val info = state.cameraInfo
+            "Streaming(sn=${info.serialNumber}, subType=${info.subType}, fwFlags=${info.firmwareFlags}, video=${info.fpaWidth}x${info.fpaHeight}, hasCali=${state.caliTable != null})"
+        }
+        else -> state.toString()
     }
 
     fun copyDebugLogs() {
