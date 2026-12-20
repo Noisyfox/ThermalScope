@@ -119,4 +119,88 @@ class HikmicroProtocolTest {
         val shortBuf = ByteArray(10)
         assertNull(HikmicroPackets.parseJpegWithAppendData(shortBuf))
     }
+
+    @Test
+    fun `CS_COMMAND_STATE matches GetUVCLastError wValue 0x0600`() {
+        assertEquals(0x0600, HikmicroProtocolConstants.makeWValue(HikmicroProtocolConstants.CS_COMMAND_STATE))
+        assertEquals(0x00, HikmicroProtocolConstants.CMD_STATE_OK)
+        assertEquals(0x01, HikmicroProtocolConstants.CMD_STATE_BUSY)
+    }
+
+    @Test
+    fun `ProtocolLogBuffer preserves session logs and monotonic order`() {
+        val buf = ProtocolLogBuffer(prefix = "[HIK]", maxSessionEntries = 4, maxRuntimeEntries = 3)
+        buf.log("handshake-1", pinnedToSession = true)
+        buf.log("handshake-2", pinnedToSession = true)
+        for (i in 1..10) {
+            buf.log("runtime-$i")
+        }
+        val session = buf.snapshotSessionEntries()
+        val runtime = buf.snapshotRuntimeEntries()
+        assertEquals(2, session.size)
+        assertEquals(3, runtime.size)
+        assertTrue(session[0].formatted.contains("handshake-1"))
+        assertTrue(runtime[0].formatted.contains("runtime-8"))
+        assertTrue(runtime[2].seq > runtime[1].seq && runtime[1].seq > runtime[0].seq)
+    }
+
+    @Test
+    fun `manual correct is sub 0x04 (cmd 2025) and background correct is sub 0x03 (cmd 2023)`() {
+        assertEquals(0x04, HikmicroProtocolConstants.SUB_IMAGE_MANUAL_CORRECT)
+        assertEquals(0x03, HikmicroProtocolConstants.SUB_IMAGE_BACKGROUND_CORRECT)
+    }
+
+    @Test
+    fun `patchBasicParamBytes strips 1B UVC20 recv header and updates verified offsets`() {
+        // 模拟 UVC 2.0 GET_CUR 返回 48B（1B 状态头 + 47B 结构体）
+        val received = ByteArray(1 + 0x2F) { idx -> (0xA0 + (idx % 16)).toByte() }
+        val patchedOff = HikmicroPackets.patchBasicParamBytes(
+            received = received,
+            recvHeaderLen = 1,
+            osdOverlay = false,
+            emissivity = 0.92f,
+            reflectedTempC = 23.5f
+        )
+        assertNotNull(patchedOff)
+        patchedOff!!
+        assertEquals(0x2F, patchedOff.size)
+        val bb = ByteBuffer.wrap(patchedOff).order(ByteOrder.LITTLE_ENDIAN)
+        assertEquals(1.toByte(), patchedOff[0x00]) // byChannelID = 1
+        assertEquals(1.toByte(), patchedOff[0x01]) // byEnabled = 1
+        assertEquals(0.toByte(), patchedOff[0x02]) // byDisplayMaxTemperatureEnabled
+        assertEquals(0.toByte(), patchedOff[0x03]) // byDisplayMinTemperatureEnabled
+        assertEquals(1.toByte(), patchedOff[0x1F]) // byThermometryStreamOverlay = 1 (off)
+        assertEquals(0.toByte(), patchedOff[0x2C]) // byDisplayCenTempEnabled
+        assertEquals(92, bb.getInt(0x10)) // dwEmissivity
+        assertEquals(1.toByte(), patchedOff[0x19]) // byReflectiveEnable
+        assertEquals(235, bb.getInt(0x1A)) // dwReflectiveTemperature
+        assertEquals(received[1 + 0x05], patchedOff[0x05]) // 剥头后保留未改字段
+        assertEquals(received[1 + 0x1E], patchedOff[0x1E])
+
+        val patchedOn = HikmicroPackets.patchBasicParamBytes(
+            received = received,
+            recvHeaderLen = 1,
+            osdOverlay = true,
+            osdConfig = HikmicroHardwareOsdConfig(showMax = true, showMin = false, showCenter = true, showAvg = true)
+        )!!
+        assertEquals(2.toByte(), patchedOn[0x1F]) // byThermometryStreamOverlay = 2 (on)
+        assertEquals(1.toByte(), patchedOn[0x02]) // showMax
+        assertEquals(0.toByte(), patchedOn[0x03]) // showMin
+        assertEquals(1.toByte(), patchedOn[0x04]) // showAvg
+        assertEquals(1.toByte(), patchedOn[0x2C]) // showCenter
+    }
+
+    @Test
+    fun `patchImageEnhancementPalette strips 1B UVC20 recv header and updates offset 0x05`() {
+        val received = ByteArray(1 + 0x18) { idx -> (idx + 10).toByte() }
+        val patched = HikmicroPackets.patchImageEnhancementPalette(received, HikmicroHardwarePalette.IRONBOW_1.code, recvHeaderLen = 1)
+        assertNotNull(patched)
+        patched!!
+        assertEquals(0x18, patched.size)
+        assertEquals(1.toByte(), patched[0x00]) // byChannelID = 1
+        assertEquals(HikmicroHardwarePalette.IRONBOW_1.code.toByte(), patched[0x05])
+        assertEquals(received[1 + 0x04], patched[0x04])
+        assertEquals(received[1 + 0x06], patched[0x06])
+        assertEquals(received[1 + 0x17], patched[0x17])
+    }
 }

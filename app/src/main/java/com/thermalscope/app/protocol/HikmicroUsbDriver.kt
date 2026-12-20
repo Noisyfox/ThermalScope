@@ -26,9 +26,6 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 /**
  * 纯 Kotlin 实现的海康微影 (HIKMICRO, VID 0x2BDF, PID 0x0101..0x0200) USB OTG 驱动
@@ -70,8 +67,8 @@ class HikmicroUsbDriver(
     private val _isFfcRunning = MutableStateFlow(false)
     val isFfcRunning: StateFlow<Boolean> = _isFfcRunning.asStateFlow()
 
-    private val _protocolLogs = MutableStateFlow<List<String>>(emptyList())
-    val protocolLogs: StateFlow<List<String>> = _protocolLogs.asStateFlow()
+    private val logBuffer = ProtocolLogBuffer(prefix = "[HIK]", maxSessionEntries = 80, maxRuntimeEntries = 420)
+    val protocolLogs: StateFlow<List<String>> = logBuffer.lines
 
     @Volatile
     private var activeDevice: UsbDevice? = null
@@ -98,16 +95,35 @@ class HikmicroUsbDriver(
     private var videoStreamJob: Job? = null
     private var p2pPollJob: Job? = null
     private var p2pLogCounter: Long = 0L
-    private val timeFmt = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
+    @Volatile
+    private var manualFfcActive: Boolean = false
+    @Volatile
+    private var lastP2pFreezeState: Boolean = false
+    @Volatile
+    private var cachedP2pLenStep1: Int = -1
+    @Volatile
+    var measurementMode: HikmicroMeasurementMode = HikmicroMeasurementMode.APP_P2P
+    @Volatile
+    var needP2pForSpotInHwOsd: Boolean = false
+
+    private val _hardwarePalette = MutableStateFlow(HikmicroHardwarePalette.WHITE_HOT)
+    val hardwarePalette: StateFlow<HikmicroHardwarePalette> = _hardwarePalette.asStateFlow()
 
     fun log(msg: String) {
-        val line = "[${timeFmt.format(Date())}] [HIK] $msg"
-        _protocolLogs.value = (_protocolLogs.value + line).takeLast(500)
+        logBuffer.log(msg, pinnedToSession = false)
+    }
+
+    private fun logSession(msg: String) {
+        logBuffer.log(msg, pinnedToSession = true)
     }
 
     fun clearLogs() {
-        _protocolLogs.value = emptyList()
+        logBuffer.clear()
     }
+
+    fun snapshotSessionLogs(): List<ProtocolLogEntry> = logBuffer.snapshotSessionEntries()
+
+    fun snapshotRuntimeLogs(): List<ProtocolLogEntry> = logBuffer.snapshotRuntimeEntries()
 
     fun isSupportedDevice(device: UsbDevice): Boolean {
         return HikmicroProtocolConstants.isHikmicroThermalDevice(device.vendorId, device.productId)
@@ -138,22 +154,23 @@ class HikmicroUsbDriver(
         connectJob = scope.launch {
             lifecycleMutex.withLock {
                 disconnectInternal()
+                logBuffer.resetSession()
                 _connectionState.value = ConnectionState.Connecting("正在打开海康微影 UVC 设备...")
-                log("Connecting VID=0x${device.vendorId.toString(16)} PID=0x${device.productId.toString(16)} name=${device.productName}")
+                logSession("Connecting VID=0x${device.vendorId.toString(16)} PID=0x${device.productId.toString(16)} name=${device.productName}")
 
                 val conn = usbManager.openDevice(device)
                 if (conn == null) {
                     val msg = "无法打开 USB 设备（请确认已授予相机与 USB 权限）"
-                    log(msg)
+                    logSession(msg)
                     _connectionState.value = ConnectionState.Error(msg)
                     return@withLock
                 }
 
                 // 1. 解析全部 UVC 描述符
                 val descInfo = UvcDescriptorParser.parse(conn.rawDescriptors)
-                log("UVC XU units=${descInfo.extensionUnitIds.map { "0x${it.toString(16)}" }}, frames=${descInfo.frames.size}")
+                logSession("UVC XU units=${descInfo.extensionUnitIds.map { "0x${it.toString(16)}" }}, frames=${descInfo.frames.size}")
                 descInfo.frames.forEachIndexed { idx, f ->
-                    log("  frame[$idx]: $f")
+                    logSession("  frame[$idx]: $f")
                 }
 
                 // 2. 占用 VideoControl (if#0)
@@ -161,14 +178,14 @@ class HikmicroUsbDriver(
                 if (vcIface == null) {
                     conn.close()
                     val msg = "未找到 UVC VideoControl 接口"
-                    log(msg)
+                    logSession(msg)
                     _connectionState.value = ConnectionState.Error(msg)
                     return@withLock
                 }
                 if (!claimWithRetry(conn, vcIface)) {
                     conn.close()
                     val msg = "无法占用 UVC VideoControl 接口 #${vcIface.id}"
-                    log(msg)
+                    logSession(msg)
                     _connectionState.value = ConnectionState.Error(msg)
                     return@withLock
                 }
@@ -183,12 +200,12 @@ class HikmicroUsbDriver(
                     descInfo.extensionUnitIds.isNotEmpty() -> descInfo.extensionUnitIds.first()
                     else -> HikmicroProtocolConstants.DEFAULT_XU_UNIT_ID
                 }
-                log("Claimed VC if#$vcInterfaceNum, XU unitId=0x${xuUnitId.toString(16)}")
+                logSession("Claimed VC if#$vcInterfaceNum, XU unitId=0x${xuUnitId.toString(16)}")
 
                 // 3. 探测协议版本 (CS = 0x04) 及查询基础参数
                 val version = detectDeviceVersion(conn)
                 isProtocolV2 = version.startsWith(HikmicroProtocolConstants.V2_PROTOCOL_VERSION)
-                log("Protocol version='$version' (isV2=$isProtocolV2)")
+                logSession("Protocol version='$version' (isV2=$isProtocolV2)")
 
                 ctrlMutex.withLock {
                     probeInitialDeviceInfo(conn)
@@ -203,20 +220,20 @@ class HikmicroUsbDriver(
                         claimedVsInterface = vsIface
                         vsInterfaceNum = vsIface.id
                         epVideoIn = bulkIn
-                        log("Claimed VS if#$vsInterfaceNum, Bulk IN EP=0x${bulkIn.address.toString(16)} maxPkt=${bulkIn.maxPacketSize}")
+                        logSession("Claimed VS if#$vsInterfaceNum, Bulk IN EP=0x${bulkIn.address.toString(16)} maxPkt=${bulkIn.maxPacketSize}")
 
                         val candidate = descInfo.pickBestFrame()
                         if (candidate != null) {
                             negotiated = negotiateUvcStream(conn, vsInterfaceNum, candidate)
                             activeFrameDesc = negotiated
                         } else {
-                            log("No UVC frame descriptor parsed; will probe default control")
+                            logSession("No UVC frame descriptor parsed; will probe default control")
                         }
                     } else {
-                        log("claimInterface VS if#${vsIface.id} failed")
+                        logSession("claimInterface VS if#${vsIface.id} failed")
                     }
                 } else {
-                    log("No VS Bulk IN endpoint found (vsIface=$vsIface, bulkIn=$bulkIn)")
+                    logSession("No VS Bulk IN endpoint found (vsIface=$vsIface, bulkIn=$bulkIn)")
                 }
 
                 val width = negotiated?.width ?: 256
@@ -279,6 +296,9 @@ class HikmicroUsbDriver(
         } catch (_: Throwable) {}
         connection = null
         activeDevice = null
+        cachedP2pLenStep1 = -1
+        manualFfcActive = false
+        lastP2pFreezeState = false
         _isFfcRunning.value = false
     }
 
@@ -297,30 +317,53 @@ class HikmicroUsbDriver(
      */
     private fun probeInitialDeviceInfo(conn: UsbDeviceConnection) {
         if (switchCommand(conn, 0x01, HikmicroProtocolConstants.CS_SYSTEM)) {
-            val len = xuGetLen(conn, HikmicroProtocolConstants.CS_SYSTEM, logLabel = "SYS_INFO").coerceIn(1, 512)
+            val len = xuGetLen(conn, HikmicroProtocolConstants.CS_SYSTEM, logLabel = "SYS_INFO", pinned = true).coerceIn(1, 512)
             val buf = ByteArray(len)
             val n = xuGetCur(conn, HikmicroProtocolConstants.CS_SYSTEM, buf)
-            log("SYS_DEVICE_INFO (CS=0x01,sub=0x01): len=$len read=$n hex=[${hexPreview(buf, n, 24)}]")
+            logSession("SYS_DEVICE_INFO (CS=0x01,sub=0x01): len=$len read=$n hex=[${hexPreview(buf, n, 24)}]")
         }
         if (switchCommand(conn, HikmicroProtocolConstants.SUB_THERM_ALG_VERSION, HikmicroProtocolConstants.CS_THERMOMETRY)) {
-            val len = xuGetLen(conn, HikmicroProtocolConstants.CS_THERMOMETRY, logLabel = "ALG_VER").coerceIn(1, 256)
+            val len = xuGetLen(conn, HikmicroProtocolConstants.CS_THERMOMETRY, logLabel = "ALG_VER", pinned = true).coerceIn(1, 256)
             val buf = ByteArray(len)
             val n = xuGetCur(conn, HikmicroProtocolConstants.CS_THERMOMETRY, buf)
             val algStr = if (n > 0) HikmicroPackets.parseVersionString(buf, n) else ""
-            log("THERMAL_ALG_VERSION (CS=0x03,sub=0x04): len=$len read=$n str='$algStr' hex=[${hexPreview(buf, n, 24)}]")
+            logSession("THERMAL_ALG_VERSION (CS=0x03,sub=0x04): len=$len read=$n str='$algStr' hex=[${hexPreview(buf, n, 24)}]")
         }
         if (switchCommand(conn, HikmicroProtocolConstants.SUB_THERM_STREAM_PARAM, HikmicroProtocolConstants.CS_THERMOMETRY)) {
-            val len = xuGetLen(conn, HikmicroProtocolConstants.CS_THERMOMETRY, logLabel = "STREAM_PARAM").coerceIn(1, 64)
+            val len = xuGetLen(conn, HikmicroProtocolConstants.CS_THERMOMETRY, logLabel = "STREAM_PARAM", pinned = true).coerceIn(1, 64)
             val buf = ByteArray(len)
             val n = xuGetCur(conn, HikmicroProtocolConstants.CS_THERMOMETRY, buf)
             val coding = if (n >= 2) HikmicroPackets.parseThermalStreamParam(buf, 0) else null
-            log("THERMAL_STREAM_PARAM (CS=0x03,sub=0x05): len=$len read=$n codingType=$coding hex=[${hexPreview(buf, n, 16)}]")
+            logSession("THERMAL_STREAM_PARAM (CS=0x03,sub=0x05): len=$len read=$n codingType=$coding hex=[${hexPreview(buf, n, 16)}]")
         }
         if (switchCommand(conn, HikmicroProtocolConstants.SUB_THERM_BASIC_PARAM, HikmicroProtocolConstants.CS_THERMOMETRY)) {
-            val len = xuGetLen(conn, HikmicroProtocolConstants.CS_THERMOMETRY, logLabel = "BASIC_PARAM").coerceIn(1, 256)
+            val len = xuGetLen(conn, HikmicroProtocolConstants.CS_THERMOMETRY, logLabel = "BASIC_PARAM", pinned = true).coerceIn(1, 256)
             val buf = ByteArray(len)
             val n = xuGetCur(conn, HikmicroProtocolConstants.CS_THERMOMETRY, buf)
-            log("THERMOMETRY_BASIC_PARAM (CS=0x03,sub=0x01): len=$len read=$n hex=[${hexPreview(buf, n, 32)}]")
+            logSession("THERMOMETRY_BASIC_PARAM (CS=0x03,sub=0x01): len=$len read=$n hex=[${hexPreview(buf, n, 48)}]")
+        }
+        if (switchCommand(conn, HikmicroProtocolConstants.SUB_THERM_MODE, HikmicroProtocolConstants.CS_THERMOMETRY)) {
+            val len = xuGetLen(conn, HikmicroProtocolConstants.CS_THERMOMETRY, logLabel = "THERM_MODE", pinned = true).coerceIn(1, 32)
+            val buf = ByteArray(len)
+            val n = xuGetCur(conn, HikmicroProtocolConstants.CS_THERMOMETRY, buf)
+            logSession("THERMOMETRY_MODE (CS=0x03,sub=0x02): len=$len read=$n hex=[${hexPreview(buf, n, 16)}]")
+        }
+        if (switchCommand(conn, HikmicroProtocolConstants.SUB_THERM_P2P_PARAM, HikmicroProtocolConstants.CS_THERMOMETRY)) {
+            val len = xuGetLen(conn, HikmicroProtocolConstants.CS_THERMOMETRY, logLabel = "P2P_PARAM", pinned = true).coerceIn(1, 64)
+            val buf = ByteArray(len)
+            val n = xuGetCur(conn, HikmicroProtocolConstants.CS_THERMOMETRY, buf)
+            logSession("THERMOMETRY_P2P_PARAM (CS=0x03,sub=0x0B): len=$len read=$n hex=[${hexPreview(buf, n, 24)}]")
+        }
+        if (switchCommand(conn, HikmicroProtocolConstants.SUB_IMAGE_ENHANCEMENT, HikmicroProtocolConstants.CS_IMAGE)) {
+            val len = xuGetLen(conn, HikmicroProtocolConstants.CS_IMAGE, logLabel = "IMG_ENHANCE", pinned = true).coerceIn(1, 64)
+            val buf = ByteArray(len)
+            val n = xuGetCur(conn, HikmicroProtocolConstants.CS_IMAGE, buf)
+            val hdr = if (isProtocolV2 && n >= 0x19) 1 else 0
+            val palCode = if (n > hdr + 0x05) (buf[hdr + 0x05].toInt() and 0xFF) else -1
+            if (palCode >= 0) {
+                _hardwarePalette.value = HikmicroHardwarePalette.fromCode(palCode)
+            }
+            logSession("IMAGE_ENHANCEMENT (CS=0x02,sub=0x05): len=$len read=$n hdr=$hdr paletteCode=$palCode hex=[${hexPreview(buf, n, 26)}]")
         }
     }
 
@@ -360,7 +403,7 @@ class HikmicroUsbDriver(
             probeBuf.size,
             CTRL_TIMEOUT_MS
         )
-        log("UVC SET_CUR PROBE ($target): ret=$setProbe")
+        logSession("UVC SET_CUR PROBE ($target): ret=$setProbe")
 
         val getBuf = ByteArray(34)
         val getProbe = conn.controlTransfer(
@@ -373,7 +416,7 @@ class HikmicroUsbDriver(
             CTRL_TIMEOUT_MS
         )
         val negotiatedCtrl = UvcStreamControl.fromBytes(getBuf, getProbe)
-        log("UVC GET_CUR PROBE: ret=$getProbe ctrl=$negotiatedCtrl")
+        logSession("UVC GET_CUR PROBE: ret=$getProbe ctrl=$negotiatedCtrl")
 
         val commitBytes = if (negotiatedCtrl != null) {
             negotiatedCtrl.toBytes()
@@ -389,7 +432,7 @@ class HikmicroUsbDriver(
             commitBytes.size,
             CTRL_TIMEOUT_MS
         )
-        log("UVC SET_CUR COMMIT: ret=$setCommit")
+        logSession("UVC SET_CUR COMMIT: ret=$setCommit")
         return target
     }
 
@@ -409,9 +452,17 @@ class HikmicroUsbDriver(
             var rawPacketCount = 0L
             var emptyCount = 0
             var decodeErrCount = 0
-            log("UVC Bulk IN stream loop started on EP 0x${ep.address.toString(16)}")
+            var lastIterMs = System.currentTimeMillis()
+            logSession("UVC Bulk IN stream loop started on EP 0x${ep.address.toString(16)}")
 
             while (isActive && connection === conn) {
+                val nowIterMs = System.currentTimeMillis()
+                val gapMs = nowIterMs - lastIterMs
+                if (gapMs > 2000L) {
+                    log("UVC stream loop stall detected: gap=${gapMs}ms (frames=$frameIndex)")
+                }
+                lastIterMs = nowIterMs
+
                 val n = conn.bulkTransfer(ep, pkt, pkt.size, BULK_TIMEOUT_MS)
                 if (n <= 0) {
                     emptyCount++
@@ -425,14 +476,16 @@ class HikmicroUsbDriver(
                 rawPacketCount++
                 if (rawPacketCount == 1L) {
                     val hdrHex = pkt.take(minOf(n, 16)).joinToString(" ") { "%02x".format(it) }
-                    log("First UVC packet: len=$n head=[$hdrHex]")
+                    logSession("First UVC packet: len=$n head=[$hdrHex]")
                 }
 
                 val assembled = assembler.feed(pkt, n) ?: continue
                 val bitmap = decodeVideoFrame(assembled, frameDesc)
                 if (bitmap != null) {
                     frameIndex++
-                    if (frameIndex == 1 || frameIndex % 100 == 0) {
+                    if (frameIndex == 1) {
+                        logSession("UVC video frame #1 OK: ${bitmap.width}x${bitmap.height} bytes=${assembled.size} fmt=${frameDesc?.formatType}")
+                    } else if (frameIndex % 100 == 0) {
                         log("UVC video frame #$frameIndex OK: ${bitmap.width}x${bitmap.height} bytes=${assembled.size} fmt=${frameDesc?.formatType}")
                     }
                     _videoFrames.tryEmit(
@@ -478,12 +531,32 @@ class HikmicroUsbDriver(
         p2pPollJob = scope.launch {
             var frameIndex = 1
             var consecutiveErrors = 0
+            var lastIterMs = System.currentTimeMillis()
             while (isActive && connection === conn) {
+                if (measurementMode == HikmicroMeasurementMode.HARDWARE_OSD && !needP2pForSpotInHwOsd) {
+                    delay(250)
+                    lastIterMs = System.currentTimeMillis()
+                    continue
+                }
+                val nowIterMs = System.currentTimeMillis()
+                val gapMs = nowIterMs - lastIterMs
+                if (gapMs > 2000L) {
+                    log("P2P poll loop stall detected: gap=${gapMs}ms (frameIndex=$frameIndex)")
+                }
+                lastIterMs = nowIterMs
+
                 val frame = fetchJpegWithAppendFrame(conn)
                 if (frame != null) {
                     consecutiveErrors = 0
-                    if (frameIndex == 1 || frameIndex % 20 == 0) {
-                        log("P2P temp frame #$frameIndex: ${frame.width}x${frame.height} bpp=${frame.temperatureDataLength} scale=${frame.scale} offset=${frame.offset} p2pLen=${frame.p2pData.size}")
+                    if (frame.isFreezeData != lastP2pFreezeState) {
+                        lastP2pFreezeState = frame.isFreezeData
+                        log("P2P freeze state changed -> isFreezeData=${frame.isFreezeData} (frame#$frameIndex)")
+                    }
+                    _isFfcRunning.value = manualFfcActive || frame.isFreezeData
+                    if (frameIndex == 1) {
+                        logSession("P2P temp frame #1: ${frame.width}x${frame.height} bpp=${frame.temperatureDataLength} scale=${frame.scale} offset=${frame.offset} freeze=${frame.isFreezeData} jpeg=${frame.jpegData.size} p2pLen=${frame.p2pData.size}")
+                    } else if (frameIndex % 20 == 0) {
+                        log("P2P temp frame #$frameIndex: ${frame.width}x${frame.height} bpp=${frame.temperatureDataLength} scale=${frame.scale} offset=${frame.offset} freeze=${frame.isFreezeData} p2pLen=${frame.p2pData.size}")
                     }
                     val temps = HikmicroPackets.decodeP2pTemperatures(frame)
                     if (temps != null) {
@@ -495,14 +568,16 @@ class HikmicroUsbDriver(
                                 if (t > mx) mx = t
                             }
                             val mid = temps[temps.size / 2]
-                            log("P2P decoded OK #$frameIndex: min=${"%.1f".format(mn)}C max=${"%.1f".format(mx)}C mid=${"%.1f".format(mid)}C")
+                            val msg = "P2P decoded OK #$frameIndex: min=${"%.1f".format(mn)}C max=${"%.1f".format(mx)}C mid=${"%.1f".format(mid)}C"
+                            if (frameIndex == 1) logSession(msg) else log(msg)
                         }
                         _tempFrames.tryEmit(
                             HikmicroTempFrame(
                                 width = frame.width,
                                 height = frame.height,
                                 tempsC = temps,
-                                frameIndex = frameIndex++
+                                frameIndex = frameIndex++,
+                                isFreezeData = frame.isFreezeData
                             )
                         )
                     } else if (frameIndex == 1) {
@@ -510,6 +585,7 @@ class HikmicroUsbDriver(
                     }
                 } else {
                     consecutiveErrors++
+                    cachedP2pLenStep1 = -1
                     if (consecutiveErrors == 1 || consecutiveErrors % 30 == 0) {
                         log("P2P poll returned null (consecutive=$consecutiveErrors)")
                     }
@@ -522,34 +598,68 @@ class HikmicroUsbDriver(
     }
 
     /**
-     * 触发手动快门校正 (FFC)：`CS = 0x02, sub = 0x03` (`USB_SET_IMAGE_MANUAL_CORRECT`)
+     * 触发手动快门校正 (FFC)：严格对齐 `热成像相机.apk` `USB_SetImageManualCorrect` (cmd=2025 -> `CS = 0x02, sub = 0x04`)
+     * + `ProtocolStrategyUvc20::WriteDataStrategy`：
+     * 1. SwitchCommand(sub=0x04, cs=0x02)
+     * 2. GET_LEN(CS=0x02) 获取固件期望写入长度
+     * 3. 构造 `ByteArray(writeLen)` 并写入 `byChannelID = 1`，发 SET_CUR(CS=0x02)
+     * 4. 轮询 `CS_COMMAND_STATE (0x06)` 等待完成
      */
     fun triggerFfc() {
         val conn = connection ?: return
-        if (_isFfcRunning.value) return
+        if (manualFfcActive) return
         scope.launch {
+            manualFfcActive = true
             _isFfcRunning.value = true
             try {
-                log("Triggering manual shutter correction (FFC)...")
+                log("Triggering manual shutter correction (FFC, cmd=2025, CS=0x02, sub=0x04)...")
                 ctrlMutex.withLock {
                     val swOk = switchCommand(
                         conn,
                         subCmd = HikmicroProtocolConstants.SUB_IMAGE_MANUAL_CORRECT,
                         targetCs = HikmicroProtocolConstants.CS_IMAGE
                     )
-                    val ret = xuSetCur(conn, HikmicroProtocolConstants.CS_IMAGE, byteArrayOf(0x01))
-                    log("FFC switchOk=$swOk SET_CUR(CS=0x02,sub=0x03) result=$ret")
-                    // 查询设备命令状态字节（GetUVCLastError）确认快门是否执行完成或报错
-                    val stLen = xuGetLen(conn, HikmicroProtocolConstants.CS_SYSTEM, logLabel = "FFC_STATUS").coerceIn(1, 16)
-                    val stBuf = ByteArray(stLen)
-                    val stN = xuGetCur(conn, HikmicroProtocolConstants.CS_SYSTEM, stBuf)
-                    log("FFC status read=$stN hex=[${hexPreview(stBuf, stN, 8)}]")
+                    val writeLen = xuGetLen(conn, HikmicroProtocolConstants.CS_IMAGE, logLabel = "FFC_LEN").coerceIn(1, 64)
+                    val payload = ByteArray(writeLen).apply { this[0] = 0x01 }
+                    val ret = xuSetCur(conn, HikmicroProtocolConstants.CS_IMAGE, payload)
+                    log("FFC switchOk=$swOk writeLen=$writeLen SET_CUR(CS=0x02,sub=0x04) result=$ret")
+                    val statusResult = pollCommandState(conn, timeoutMs = 3000L, label = "FFC")
+                    log("FFC CheckDeviceStatus(CS=0x06): $statusResult")
                 }
-                delay(1200)
             } finally {
-                _isFfcRunning.value = false
+                manualFfcActive = false
+                _isFfcRunning.value = lastP2pFreezeState
             }
         }
+    }
+
+    /**
+     * 对齐 `CUsbDeviceThermalV2::GetUVCLastError` (`CS = 0x06`, 1 字节状态) 与 `ProtocolStrategyUvc20::CheckDeviceStatus`
+     */
+    private suspend fun pollCommandState(
+        conn: UsbDeviceConnection,
+        timeoutMs: Long = 3000L,
+        label: String = "CMD"
+    ): String {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        val statusBuf = ByteArray(1)
+        var polls = 0
+        while (System.currentTimeMillis() < deadline && connection === conn) {
+            polls++
+            val n = xuGetCur(conn, HikmicroProtocolConstants.CS_COMMAND_STATE, statusBuf, timeoutMs = CTRL_TIMEOUT_MS)
+            if (n < 1) {
+                return "read_err(ret=$n, polls=$polls)"
+            }
+            val code = statusBuf[0].toInt() and 0xFF
+            if (code == HikmicroProtocolConstants.CMD_STATE_OK) {
+                return "OK(0x00, polls=$polls)"
+            }
+            if (code != HikmicroProtocolConstants.CMD_STATE_BUSY) {
+                return "err(code=0x${code.toString(16)}, polls=$polls)"
+            }
+            delay(25)
+        }
+        return "timeout(${timeoutMs}ms, polls=$polls)"
     }
 
     /**
@@ -568,6 +678,121 @@ class HikmicroUsbDriver(
                 log("Background correct SET_CUR result=$ret")
             }
         }
+    }
+
+    /**
+     * Read-Modify-Write 更新海康 `USB_THERMOMETRY_BASIC_PARAM` (`CS=0x03, sub=0x01`)：
+     * 严格对齐 UVC 2.0 读写头差异（GET_CUR 前带 1B 状态头共 48B，SET_CUR 无状态头按 GET_LEN 写 47B）
+     */
+    fun applyThermometryBasicParam(
+        osdOverlay: Boolean? = null,
+        osdConfig: HikmicroHardwareOsdConfig? = null,
+        emissivity: Float? = null,
+        reflectedTempC: Float? = null
+    ) {
+        val conn = connection ?: return
+        scope.launch {
+            ctrlMutex.withLock {
+                val cs = HikmicroProtocolConstants.CS_THERMOMETRY
+                val sub = HikmicroProtocolConstants.SUB_THERM_BASIC_PARAM
+                if (!switchCommand(conn, sub, cs)) return@withLock
+                val getLen = xuGetLen(conn, cs).coerceIn(0x2F, 256)
+                val raw = ByteArray(getLen)
+                val n = xuGetCur(conn, cs, raw)
+                if (n < 0x2F) {
+                    log("BASIC_PARAM RMW read failed: getLen=$getLen got=$n")
+                    return@withLock
+                }
+                val valid = raw.copyOf(n)
+                val recvHeaderLen = if (isProtocolV2 && n >= 0x30) 1 else 0
+                val patched = HikmicroPackets.patchBasicParamBytes(
+                    received = valid,
+                    recvHeaderLen = recvHeaderLen,
+                    osdOverlay = osdOverlay,
+                    osdConfig = osdConfig,
+                    emissivity = emissivity,
+                    reflectedTempC = reflectedTempC
+                ) ?: return@withLock
+                if (!switchCommand(conn, sub, cs)) return@withLock
+                val writeLen = xuGetLen(conn, cs).coerceIn(0x2F, 256)
+                val sendBuf = if (writeLen == patched.size) patched else patched.copyOf(writeLen)
+                val setRet = xuSetCur(conn, cs, sendBuf)
+                val st = if (setRet >= 0) pollCommandState(conn, timeoutMs = 1500L, label = "BASIC_PARAM") else "skip"
+                var rbHex = ""
+                if (setRet >= 0 && switchCommand(conn, sub, cs)) {
+                    val rb = ByteArray(valid.size)
+                    val rbN = xuGetCur(conn, cs, rb)
+                    rbHex = hexPreview(rb, rbN, 48)
+                }
+                log("BASIC_PARAM RMW set(osd=$osdOverlay, cfg=$osdConfig, eps=$emissivity, refl=$reflectedTempC, hdr=$recvHeaderLen, wLen=$writeLen): ret=$setRet state=$st before=[${hexPreview(valid, valid.size, 48)}] after=[${hexPreview(sendBuf, sendBuf.size, 48)}] readback=[$rbHex]")
+            }
+        }
+    }
+
+    /**
+     * Read-Modify-Write 切换海康硬件伪彩色板 (`USB_IMAGE_ENHANCEMENT`, `CS=0x02, sub=0x05`)
+     * 严格对齐 UVC 2.0 读写头差异（GET_CUR 25B 含 1B 状态头，SET_CUR 24B 无状态头）
+     */
+    fun setHardwarePalette(palette: HikmicroHardwarePalette) {
+        _hardwarePalette.value = palette
+        val conn = connection ?: return
+        scope.launch {
+            ctrlMutex.withLock {
+                val cs = HikmicroProtocolConstants.CS_IMAGE
+                val sub = HikmicroProtocolConstants.SUB_IMAGE_ENHANCEMENT
+                if (!switchCommand(conn, sub, cs)) return@withLock
+                val getLen = xuGetLen(conn, cs).coerceIn(0x18, 64)
+                val raw = ByteArray(getLen)
+                val n = xuGetCur(conn, cs, raw)
+                if (n < 0x18) {
+                    log("IMG_ENHANCE RMW read failed: getLen=$getLen got=$n")
+                    return@withLock
+                }
+                val valid = raw.copyOf(n)
+                val recvHeaderLen = if (isProtocolV2 && n >= 0x19) 1 else 0
+                val patched = HikmicroPackets.patchImageEnhancementPalette(valid, palette.code, recvHeaderLen) ?: return@withLock
+                if (!switchCommand(conn, sub, cs)) return@withLock
+                val writeLen = xuGetLen(conn, cs).coerceIn(0x18, 64)
+                val sendBuf = if (writeLen == patched.size) patched else patched.copyOf(writeLen)
+                val setRet = xuSetCur(conn, cs, sendBuf)
+                val st = if (setRet >= 0) pollCommandState(conn, timeoutMs = 1500L, label = "PALETTE") else "skip"
+                var rbPal = -1
+                if (setRet >= 0 && switchCommand(conn, sub, cs)) {
+                    val rb = ByteArray(valid.size)
+                    val rbN = xuGetCur(conn, cs, rb)
+                    if (rbN > recvHeaderLen + 0x05) rbPal = rb[recvHeaderLen + 0x05].toInt() and 0xFF
+                }
+                log("IMG_ENHANCE palette -> ${palette.name}(${palette.code}, hdr=$recvHeaderLen, wLen=$writeLen): ret=$setRet state=$st beforePal=${valid[recvHeaderLen + 0x05].toInt() and 0xFF} readbackPal=$rbPal before=[${hexPreview(valid, valid.size, 26)}]")
+            }
+        }
+    }
+
+    /**
+     * 拍照专用同步抓拍：主动获取一帧非冻结的 `USB_JPEGPIC_WITH_APPENDDATA`，
+     * 返回严格同一时刻的真实全屏温度矩阵 (`float32`) 与 JPEG。
+     */
+    suspend fun captureSynchronizedFrame(maxRetries: Int = 3): HikmicroSyncCaptureResult? {
+        val conn = connection ?: return null
+        var fallback: HikmicroSyncCaptureResult? = null
+        for (attempt in 1..maxRetries) {
+            val frame = fetchJpegWithAppendFrame(conn) ?: continue
+            val temps = HikmicroPackets.decodeP2pTemperatures(frame) ?: continue
+            val res = HikmicroSyncCaptureResult(
+                width = frame.width,
+                height = frame.height,
+                tempsC = temps,
+                jpegData = frame.jpegData,
+                isFreezeData = frame.isFreezeData
+            )
+            if (!frame.isFreezeData) {
+                log("Sync capture OK on attempt #$attempt: ${res.width}x${res.height}, jpeg=${res.jpegData.size}B")
+                return res
+            }
+            fallback = res
+            log("Sync capture attempt #$attempt hit FFC freeze frame, retrying...")
+            delay(180)
+        }
+        return fallback
     }
 
     private fun detectDeviceVersion(conn: UsbDeviceConnection): String {
@@ -590,13 +815,22 @@ class HikmicroUsbDriver(
             }
             val isVerboseFrame = (p2pLogCounter % 20L == 0L)
             p2pLogCounter++
-            val lenStep1 = xuGetLen(
-                conn,
-                cs,
-                timeoutMs = JPEG_TIMEOUT_MS,
-                logLabel = if (isVerboseFrame) "P2P" else null
-            )
+            val lenStep1 = if (isProtocolV2 && cachedP2pLenStep1 in 4..8) {
+                cachedP2pLenStep1
+            } else {
+                val queried = xuGetLen(
+                    conn,
+                    cs,
+                    timeoutMs = JPEG_TIMEOUT_MS,
+                    logLabel = if (isVerboseFrame) "P2P" else null
+                )
+                if (isProtocolV2 && queried in 4..8) {
+                    cachedP2pLenStep1 = queried
+                }
+                queried
+            }
             if (lenStep1 <= 0) {
+                cachedP2pLenStep1 = -1
                 log("P2P GET_LEN invalid: $lenStep1")
                 return@withLock null
             }
@@ -726,7 +960,8 @@ class HikmicroUsbDriver(
         conn: UsbDeviceConnection,
         controlSelector: Int,
         timeoutMs: Int = CTRL_TIMEOUT_MS,
-        logLabel: String? = null
+        logLabel: String? = null,
+        pinned: Boolean = false
     ): Int {
         val buf = ByteArray(4)
         val n = conn.controlTransfer(
@@ -740,14 +975,16 @@ class HikmicroUsbDriver(
         )
         if (n < 2) {
             if (logLabel != null) {
-                log("GET_LEN[$logLabel] CS=0x${controlSelector.toString(16)} ret=$n -> fallback ${HikmicroProtocolConstants.DEFAULT_CTRL_BUF_LEN}")
+                val msg = "GET_LEN[$logLabel] CS=0x${controlSelector.toString(16)} ret=$n -> fallback ${HikmicroProtocolConstants.DEFAULT_CTRL_BUF_LEN}"
+                if (pinned) logSession(msg) else log(msg)
             }
             return HikmicroProtocolConstants.DEFAULT_CTRL_BUF_LEN
         }
         val bb = ByteBuffer.wrap(buf, 0, minOf(n, 4)).order(ByteOrder.LITTLE_ENDIAN)
         val len = if (n >= 4) bb.int else (bb.short.toInt() and 0xFFFF)
         if (logLabel != null) {
-            log("GET_LEN[$logLabel] CS=0x${controlSelector.toString(16)} ret=$n len=$len hex=[${hexPreview(buf, n, 4)}]")
+            val msg = "GET_LEN[$logLabel] CS=0x${controlSelector.toString(16)} ret=$n len=$len hex=[${hexPreview(buf, n, 4)}]"
+            if (pinned) logSession(msg) else log(msg)
         }
         return if (len in 1..0x0100_0000) len else HikmicroProtocolConstants.DEFAULT_CTRL_BUF_LEN
     }

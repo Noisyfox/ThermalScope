@@ -39,13 +39,19 @@ object HikmicroProtocolConstants {
     const val CS_THERMOMETRY = 0x03
     const val CS_VERSION = 0x04
     const val CS_SWITCH = 0x05
+    /** 命令执行状态 / 错误码查询 (对应 `GetUVCLastError`: wValue = 0x0600, 1B 状态码) */
+    const val CS_COMMAND_STATE = 0x06
 
-    /** Image 子命令 (CS = 0x02) */
+    /** CS_COMMAND_STATE 返回的 1 字节状态码（对应 `ProtocolStrategyUvc20::CheckDeviceStatus`） */
+    const val CMD_STATE_OK = 0x00
+    const val CMD_STATE_BUSY = 0x01
+
+    /** Image 子命令 (CS = 0x02) — 已由 `热成像相机.apk` `JavaInterface` 与 `libHCUSBSDK.so` 实证 */
     const val SUB_IMAGE_BRIGHTNESS = 0x01
     const val SUB_IMAGE_CONTRAST = 0x02
-    const val SUB_IMAGE_MANUAL_CORRECT = 0x03 // 手动快门校正 (FFC)
-    const val SUB_IMAGE_BACKGROUND_CORRECT = 0x04
-    const val SUB_IMAGE_ENHANCEMENT = 0x05
+    const val SUB_IMAGE_BACKGROUND_CORRECT = 0x03 // cmd=2023 USB_SET_IMAGE_BACKGROUND_CORRECT
+    const val SUB_IMAGE_MANUAL_CORRECT = 0x04     // cmd=2025 USB_SET_IMAGE_MANUAL_CORRECT (手动快门校正 FFC)
+    const val SUB_IMAGE_ENHANCEMENT = 0x05        // cmd=2026/2027 USB_IMAGE_ENHANCEMENT
     const val SUB_IMAGE_VIDEO_ADJUST = 0x06
 
     /** Thermometry 子命令 (CS = 0x03) */
@@ -95,13 +101,72 @@ data class HikmicroJpegAppendFrame(
 )
 
 /**
+ * 海康 UVC 模组测温模式
+ */
+enum class HikmicroMeasurementMode {
+    /** App 精准测温：关闭相机硬件 OSD，25fps UVC 原画 + ~4fps 全屏 P2P 矩阵（支持点/线/框、超温报警、真实矩阵同步抓拍） */
+    APP_P2P,
+    /** 硬件 OSD 极速模式：开启相机硬件 OSD，25fps 原画直出零延迟，隐藏不支持的线/框测温 */
+    HARDWARE_OSD
+}
+
+/**
+ * 海康硬件 OSD 极速模式下的叠加项与点测温开关
+ */
+data class HikmicroHardwareOsdConfig(
+    val showMax: Boolean = true,
+    val showMin: Boolean = true,
+    val showCenter: Boolean = true,
+    val showAvg: Boolean = false,
+    val showSpotRois: Boolean = true
+)
+
+/**
+ * 海康 UVC 硬件内置伪彩色板 (`USB_IMAGE_ENHANCEMENT.byPaletteMode`, CS=0x02/sub=0x05)
+ */
+enum class HikmicroHardwarePalette(val code: Int, val displayNameZh: String, val displayNameEn: String) {
+    WHITE_HOT(1, "白热", "White Hot"),
+    BLACK_HOT(2, "黑热", "Black Hot"),
+    FUSION_1(10, "融合 1", "Fusion 1"),
+    RAINBOW(11, "彩虹", "Rainbow"),
+    FUSION_2(12, "融合 2", "Fusion 2"),
+    IRONBOW_1(13, "铁红 1", "Ironbow 1"),
+    IRONBOW_2(14, "铁红 2", "Ironbow 2"),
+    DARK_BROWN(15, "深褐", "Sepia"),
+    COLOR_1(16, "色彩 1", "Color 1"),
+    COLOR_2(17, "色彩 2", "Color 2"),
+    ICE_FIRE(18, "冰火", "Ice & Fire"),
+    RAIN(19, "雨", "Rain"),
+    RED_HOT(20, "红热", "Red Hot"),
+    GREEN_HOT(21, "绿热", "Green Hot"),
+    DEEP_BLUE(22, "深蓝", "Deep Blue");
+
+    companion object {
+        fun fromCode(code: Int): HikmicroHardwarePalette =
+            entries.firstOrNull { it.code == code } ?: WHITE_HOT
+    }
+}
+
+/**
+ * 海康同步抓拍结果（来自单次 `USB_JPEGPIC_WITH_APPENDDATA`，JPEG 与温度矩阵严格同一瞬间）
+ */
+data class HikmicroSyncCaptureResult(
+    val width: Int,
+    val height: Int,
+    val tempsC: FloatArray,
+    val jpegData: ByteArray,
+    val isFreezeData: Boolean
+)
+
+/**
  * 温度矩阵帧（可直接送入 ThermalViewModel.processTemperatureFrame）
  */
 data class HikmicroTempFrame(
     val width: Int,
     val height: Int,
     val tempsC: FloatArray,
-    val frameIndex: Int
+    val frameIndex: Int,
+    val isFreezeData: Boolean = false
 )
 
 /**
@@ -249,6 +314,85 @@ object HikmicroPackets {
                 out[i] = raw / scale - offset
             }
         }
+        return out
+    }
+
+    /**
+     * Read-Modify-Write 修改 `USB_THERMOMETRY_BASIC_PARAM` (`CS=0x03, sub=0x01`, 47B 发送线格式)。
+     *
+     * 已由 `libHCUSBSDK.so` `CUsbDeviceThermalV2::Open()` (0xfdd04) + `ParseRecvData` (0x10b744) + `ConvertData` (0x10d2ac) 证实：
+     * - UVC 2.0 `GET_CUR` 返回前带 `m_byHeaderLen = 1` 字节状态头（总长 48B），`SET_CUR` 发送无该头（总长 47B，`send[0] = byChannelID = 1`）！
+     * - 发送线格式偏移：
+     *   - `+0x00`: byChannelID (= 1)
+     *   - `+0x01`: byEnabled (= 1)
+     *   - `+0x02`: byDisplayMaxTemperatureEnabled (0/1)
+     *   - `+0x03`: byDisplayMinTemperatureEnabled (0/1)
+     *   - `+0x04`: byDisplayAverageTemperatureEnabled (0/1)
+     *   - `+0x10..0x13` (u32_le): dwEmissivity (发射率 * 100)
+     *   - `+0x19`: byReflectiveEnable (0/1)
+     *   - `+0x1A..0x1D` (u32_le): dwReflectiveTemperature (摄氏度 * 10)
+     *   - `+0x1F`: byThermometryStreamOverlay (`热成像相机.apk` 开启写 `2`，关闭写 `1`)
+     *   - `+0x2C`: byDisplayCenTempEnabled (0/1)
+     *   - `+0x2E`: byShowAlarmColorEnabled (0/1)
+     */
+    fun patchBasicParamBytes(
+        received: ByteArray,
+        recvHeaderLen: Int = 0,
+        osdOverlay: Boolean? = null,
+        osdConfig: HikmicroHardwareOsdConfig? = null,
+        emissivity: Float? = null,
+        reflectedTempC: Float? = null
+    ): ByteArray? {
+        val payloadLen = 0x2F
+        if (recvHeaderLen < 0 || received.size < recvHeaderLen + payloadLen) return null
+        val out = received.copyOfRange(recvHeaderLen, recvHeaderLen + payloadLen)
+        val bb = ByteBuffer.wrap(out).order(ByteOrder.LITTLE_ENDIAN)
+        out[0x00] = 1 // byChannelID = 1
+        out[0x01] = 1 // byEnabled = 1
+        if (osdOverlay != null) {
+            if (osdOverlay) {
+                val cfg = osdConfig ?: HikmicroHardwareOsdConfig()
+                out[0x02] = if (cfg.showMax) 1 else 0
+                out[0x03] = if (cfg.showMin) 1 else 0
+                out[0x04] = if (cfg.showAvg) 1 else 0
+                out[0x1F] = 2 // 对齐热成像相机.apk: 开启流叠加
+                out[0x2C] = if (cfg.showCenter) 1 else 0
+                out[0x2E] = 0
+            } else {
+                out[0x02] = 0
+                out[0x03] = 0
+                out[0x04] = 0
+                out[0x1F] = 1 // 关闭流叠加
+                out[0x2C] = 0
+                out[0x2E] = 0
+            }
+        }
+        if (emissivity != null) {
+            val rawEmissivity = (emissivity * 100f).toInt().coerceIn(1, 100)
+            bb.putInt(0x10, rawEmissivity)
+        }
+        if (reflectedTempC != null) {
+            out[0x19] = 1 // byReflectiveEnable
+            val rawRefl = (reflectedTempC * 10f).toInt().coerceIn(-400, 5000)
+            bb.putInt(0x1A, rawRefl)
+        }
+        return out
+    }
+
+    /**
+     * Read-Modify-Write 修改 `USB_IMAGE_ENHANCEMENT` (`CS=0x02, sub=0x05`, 24B 发送线格式)。
+     * - UVC 2.0 `GET_CUR` 前带 1B 状态头（总长 25B），剥头后 `send[0] = byChannelID = 1`, `send[0x05] = byPaletteMode`。
+     */
+    fun patchImageEnhancementPalette(
+        received: ByteArray,
+        paletteCode: Int,
+        recvHeaderLen: Int = 0
+    ): ByteArray? {
+        val payloadLen = 0x18
+        if (recvHeaderLen < 0 || received.size < recvHeaderLen + payloadLen) return null
+        val out = received.copyOfRange(recvHeaderLen, recvHeaderLen + payloadLen)
+        out[0x00] = 1 // byChannelID = 1
+        out[0x05] = (paletteCode and 0xFF).toByte()
         return out
     }
 }
