@@ -657,7 +657,7 @@ fun UnifiedSettingsSheet(
                 color = ThermalTextSecondary
             )
 
-            Spacer(Modifier.height(20.dp))
+            Spacer(Modifier.height(28.dp))
         }
     }
 }
