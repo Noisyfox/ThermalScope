@@ -16,7 +16,7 @@
 
 ## Overview
 
-**ThermalScope** (v1.3.0) is a ground-up 64-bit pure Kotlin Android thermal imaging app supporting both **Magnity (巨哥电子) MAG-Core / MAG-Mx** (`VID 0x833C`, `PID 0x0001` / `0x0002`) and **HIKMICRO (海康微影) UVC + XU** (`VID 0x2BDF`, `PID 0x0101` / UVC 2.0) USB OTG thermal cameras.
+**ThermalScope** (v1.3.1) is a ground-up 64-bit pure Kotlin Android thermal imaging app supporting both **Magnity (巨哥电子) MAG-Core / MAG-Mx** (`VID 0x833C`, `PID 0x0001` / `0x0002`) and **HIKMICRO (海康微影) UVC + XU** (`VID 0x2BDF`, `PID 0x0101` / UVC 2.0) USB OTG thermal cameras.
 
 The legacy vendor apps shipped 32-bit native `.so` / `libusb` binaries, suffered from USB permission failures on modern Android, and had cluttered UIs. ThermalScope replaces the stack with **100% pure Kotlin `UsbDeviceConnection` drivers**, a **Planck LWIR radiometric engine**, and a **Material 3 minimalist camera UI** — with full 64-bit (`arm64-v8a`) compatibility and zero native `.so` dependencies.
 
@@ -87,7 +87,7 @@ See [PROTOCOL.md](PROTOCOL.md) for the complete reverse-engineered binary comman
 
 ## 中文简介
 
-**ThermalScope（热成像仪）v1.3.0** 是面向**巨哥电子 (Magnity) MAG-Core / MAG-Mx**（`VID 0x833C`）与**海康微影 (HIKMICRO) UVC+XU**（`VID 0x2BDF`）USB OTG 热成像摄像头的纯 Kotlin 64 位 Android 应用。
+**ThermalScope（热成像仪）v1.3.1** 是面向**巨哥电子 (Magnity) MAG-Core / MAG-Mx**（`VID 0x833C`）与**海康微影 (HIKMICRO) UVC+XU**（`VID 0x2BDF`）USB OTG 热成像摄像头的纯 Kotlin 64 位 Android 应用。
 
 - **彻底摆脱 32 位原生库闪退**：采用 100% 纯 Kotlin Android `UsbDeviceConnection` 实现，零 `.so` 原生库依赖，兼容 Android 8–16（API 26–36）。
 - **双品牌完整协议支持**：
