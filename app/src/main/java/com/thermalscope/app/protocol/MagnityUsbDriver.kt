@@ -67,8 +67,8 @@ class MagnityUsbDriver(
     private val _isFfcRunning = MutableStateFlow(false)
     val isFfcRunning: StateFlow<Boolean> = _isFfcRunning.asStateFlow()
 
-    private val _protocolLogs = MutableStateFlow<List<String>>(emptyList())
-    val protocolLogs: StateFlow<List<String>> = _protocolLogs.asStateFlow()
+    private val logBuffer = ProtocolLogBuffer(prefix = "", maxSessionEntries = 40, maxRuntimeEntries = 200)
+    val protocolLogs: StateFlow<List<String>> = logBuffer.lines
 
     @Volatile
     private var activeDevice: UsbDevice? = null
@@ -96,17 +96,17 @@ class MagnityUsbDriver(
     @Volatile
     private var autoFfcController: AutoFfcController? = null
 
-    private val timeFmt = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
-
     fun log(msg: String) {
-        val line = "[${timeFmt.format(Date())}] $msg"
-        val updated = (_protocolLogs.value + line).takeLast(150)
-        _protocolLogs.value = updated
+        logBuffer.log(msg, pinnedToSession = false)
     }
 
     fun clearLogs() {
-        _protocolLogs.value = emptyList()
+        logBuffer.clear()
     }
+
+    fun snapshotSessionLogs(): List<ProtocolLogEntry> = logBuffer.snapshotSessionEntries()
+
+    fun snapshotRuntimeLogs(): List<ProtocolLogEntry> = logBuffer.snapshotRuntimeEntries()
 
     fun findConnectedCameras(): List<UsbDevice> {
         return usbManager.deviceList.values.filter { isSupportedDevice(it) }

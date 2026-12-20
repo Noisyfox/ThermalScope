@@ -263,6 +263,16 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        viewModel.onAppLifecycleChanged("onResume")
+    }
+
+    override fun onPause() {
+        viewModel.onAppLifecycleChanged("onPause")
+        super.onPause()
+    }
+
     override fun onDestroy() {
         super.onDestroy()
         try {
