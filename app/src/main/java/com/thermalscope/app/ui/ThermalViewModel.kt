@@ -904,7 +904,8 @@ class ThermalViewModel(application: Application) : AndroidViewModel(application)
                                 palette = st.palette,
                                 unit = st.unit,
                                 roiMeasurements = rois,
-                                emissivity = st.correction.emissivity
+                                emissivity = st.correction.emissivity,
+                                showCenterCross = st.showCenterCross
                             )
                         } finally {
                             renderedFromMatrix.bitmap.recycle()
@@ -921,7 +922,8 @@ class ThermalViewModel(application: Application) : AndroidViewModel(application)
                     palette = st.palette,
                     unit = st.unit,
                     roiMeasurements = st.roiMeasurements,
-                    emissivity = st.correction.emissivity
+                    emissivity = st.correction.emissivity,
+                    showCenterCross = st.showCenterCross
                 )
             }
             val capMsg = "Capture(vendor=$activeVendor, mode=${st.hikmicroMeasurementMode}, paused=${st.isPaused}, src=$captureSrc, size=$captureSize, rois=${st.rois.size}) -> ${if (uri != null) "OK($uri)" else "FAILED"}"
