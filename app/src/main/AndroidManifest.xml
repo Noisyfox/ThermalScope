@@ -4,8 +4,13 @@
     <uses-feature
         android:name="android.hardware.usb.host"
         android:required="true" />
+    <uses-feature
+        android:name="android.hardware.camera"
+        android:required="false" />
 
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- Android 9+ 访问 UVC 类别 (0x0E) USB 热成像设备必须申请 CAMERA 运行时权限 -->
+    <uses-permission android:name="android.permission.CAMERA" />
 
     <application
         android:allowBackup="true"

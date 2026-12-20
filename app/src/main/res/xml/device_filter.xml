@@ -4,4 +4,6 @@
     <usb-device vendor-id="33596" product-id="1" />
     <!-- 巨哥电子 (Magnity) ThermoGroup / C1 / M3 / M6 OTG 热成像摄像头 -->
     <usb-device vendor-id="33596" product-id="2" />
+    <!-- 海康微影 (HIKMICRO) UVC 热成像模块 (VID 0x2BDF, PID 由驱动按 0x0101..0x0200 校验) -->
+    <usb-device vendor-id="11231" />
 </resources>

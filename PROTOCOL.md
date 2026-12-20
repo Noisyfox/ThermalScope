@@ -124,3 +124,58 @@
 - `setConfiguration(1)` + `claimInterface(0)`
 - **命令下发 (`EP 0x01`, Bulk OUT, 超时 `2000 ms`)**：`[uint32_le payloadLength][payload...]`（与网络 TCP 通道共用完全一致的封包格式）
 - **数据接收 (`EP 0x82`, Bulk IN, 超时 `100 ms`)**：单次读取缓冲上限 `1.5 MB` (`0x180000`)。
+
+---
+
+## 4. 海康微影 (HIKMICRO, VID `0x2BDF`, PID `0x0101..0x0200`) UVC + XU 协议规范
+
+基于对 `热成像.zip` 内 `热成像相机.apk` (`com.example.thermalCamera`) 与 `可调屏幕大小.apk` (`com.uhikcamera.usbcamera`) 共用的 `lib/arm64-v8a/libHCUSBSDK.so`（未剥离符号）逆向解析提取。
+
+### 4.1 USB 设备标识 (`CUsbDeviceFilter::FilterThermalWithID`)
+
+| 参数 | 值 |
+| :--- | :--- |
+| **Vendor ID (VID)** | `0x2BDF` (`11231`) |
+| **Product ID (PID)** | `0x0101`–`0x0200`（分段区间：`0x0101–0x013F`, `0x0140–0x015F`, `0x0160–0x017F`, `0x0180–0x0200`） |
+| **USB 接口类型** | 标准 UVC (`Class 0x0E`, `Subclass 0x01` VideoControl + VideoStreaming) |
+| **控制通道** | UVC Extension Unit (`Unit ID = 0x0A`, `Interface = 0x00`, `wIndex = 0x0A00`) |
+
+### 4.2 控制传输格式（USB Control Transfer）
+
+| 字段 | SET_CUR | GET_CUR | GET_LEN |
+| :--- | :--- | :--- | :--- |
+| `bmRequestType` | `0x21` | `0xA1` | `0xA1` |
+| `bRequest` | `0x01` | `0x81` | `0x85` |
+| `wValue` | `(CS << 8) \| 0x00` | `(CS << 8) \| 0x00` | `(CS << 8) \| 0x00` |
+| `wIndex` | `(unitId << 8) \| ifaceNum`（默认 `0x0A00`） | 同左 | 同左 |
+
+- **协议版本探测 (`CS = 0x04`)**：先 `GET_LEN`，再 `GET_CUR`；返回 `"2.0\0"` 表示 v2.0 协议。
+- **命令切换 (`CS = 0x05`)**：`SET_CUR` 写入 2 字节 `[subCmd, targetCS]`，切换后续 `GET_LEN` / `GET_CUR` / `SET_CUR` 所针对的子命令。
+
+### 4.3 关键 Control Selector 与子命令表
+
+| `wValue` (`CS`) | `subCmd` | SDK 命令 ID | 结构体 / 功能 |
+| :--- | :--- | :--- | :--- |
+| `0x0100` (`0x01`) | `0x01` | `2011` | `USB_SYSTEM_DEVICE_INFO` 读取设备信息 |
+| `0x0200` (`0x02`) | `0x03` | `2023` | `USB_SET_IMAGE_MANUAL_CORRECT` 手动快门校正 (FFC) |
+| `0x0200` (`0x02`) | `0x04` | `2025` | `USB_SET_IMAGE_BACKGROUND_CORRECT` 背景校正 |
+| `0x0300` (`0x03`) | `0x01` | `2030/2031` | `USB_THERMOMETRY_BASIC_PARAM` 基础测温参数 |
+| `0x0300` (`0x03`) | `0x02` | `2032/2033` | `USB_THERMOMETRY_MODE` 测温模式 |
+| `0x0300` (`0x03`) | `0x05` | `2038/2039` | `USB_THERMAL_STREAM_PARAM` 视频流编码类型（1B `byVideoCodingType`） |
+| `0x0300` (`0x03`) | `0x09` | `2046` | `USB_JPEGPIC_WITH_APPENDDATA` JPEG 图像 + 全帧 P2P 温度矩阵 |
+| `0x0300` (`0x03`) | `0x0A` | `2047` | `USB_ROI_MAX_TEMPERATURE_SEARCH` 区域最高温检索 |
+| `0x0300` (`0x03`) | `0x0B` | `2048/2049` | `USB_P2P_PARAM` 全屏测温参数 |
+
+### 4.4 `tagUSB_JPEGPIC_WITH_APPENDDATA` 响应格式（小端序）
+
+相对响应体偏移 `base`：
+- `+0x01` (`uint32_le`): `dwJpegPicLen`
+- `+0x05` (`uint32_le`): `dwJpegPicWidth`
+- `+0x09` (`uint32_le`): `dwJpegPicHeight`
+- `+0x0D` (`uint32_le`): `dwP2pDataLen`
+- `+0x11` (`uint8`): `byIsFreezedata`
+- `+0x12` (`uint8`): `byTemperatureDataLength`（每像素字节数，常见 `2` 或 `4`）
+- `+0x13` (`uint32_le`): `dwScale`
+- `+0x17` (`uint32_le`): `iOffset`
+- `+0x1B`: JPEG 数据（`dwJpegPicLen` 字节）
+- `+0x1B + dwJpegPicLen`: P2P 温度矩阵（`dwP2pDataLen` 字节，`float32_le` 或 `uint16_le` 按 `raw / scale - offset` 解码）

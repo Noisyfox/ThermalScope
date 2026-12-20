@@ -22,6 +22,7 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -421,6 +422,8 @@ fun DiagnosticsSheet(
     uiState: ThermalUiState,
     onScanUsb: () -> Unit,
     onToggleDemo: () -> Unit,
+    onCopyLogs: () -> Unit,
+    onShareLogs: () -> Unit,
     onClearLogs: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -494,6 +497,22 @@ fun DiagnosticsSheet(
                 }
             }
 
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = onCopyLogs,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(str(R.string.btn_copy_logs), fontSize = 12.sp, color = ThermalTextPrimary, maxLines = 1)
+                }
+                Button(
+                    onClick = onShareLogs,
+                    modifier = Modifier.weight(1f),
+                    colors = ButtonDefaults.buttonColors(containerColor = ThermalAccent)
+                ) {
+                    Text(str(R.string.btn_export_logs), fontSize = 12.sp, color = Color.White, maxLines = 1)
+                }
+            }
+
             Text(str(R.string.diag_logs_title, uiState.protocolLogs.size), fontSize = 13.sp, color = ThermalTextSecondary)
             Box(
                 modifier = Modifier
@@ -503,15 +522,17 @@ fun DiagnosticsSheet(
                     .background(Color(0xFF0F172A))
                     .padding(10.dp)
             ) {
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    items(uiState.protocolLogs.asReversed()) { line ->
-                        Text(
-                            text = line,
-                            fontSize = 10.sp,
-                            fontFamily = FontFamily.Monospace,
-                            color = Color(0xFFCBD5E1),
-                            lineHeight = 14.sp
-                        )
+                SelectionContainer {
+                    LazyColumn(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        items(uiState.protocolLogs.asReversed()) { line ->
+                            Text(
+                                text = line,
+                                fontSize = 10.sp,
+                                fontFamily = FontFamily.Monospace,
+                                color = Color(0xFFCBD5E1),
+                                lineHeight = 14.sp
+                            )
+                        }
                     }
                 }
             }

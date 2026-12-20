@@ -75,6 +75,7 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -111,6 +112,7 @@ fun LiveThermalScreen(
     viewModel: ThermalViewModel,
     onScanUsb: () -> Unit
 ) {
+    val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     val flashAlpha = remember { Animatable(0f) }
     val snackbarHostState = remember { SnackbarHostState() }
@@ -342,7 +344,9 @@ fun LiveThermalScreen(
             onToggleDemo = {
                 if (uiState.isDemoMode) viewModel.stopDemoMode() else viewModel.startDemoMode()
             },
-            onClearLogs = viewModel.driver::clearLogs,
+            onCopyLogs = viewModel::copyDebugLogs,
+            onShareLogs = { viewModel.exportAndShareDebugLogs(context) },
+            onClearLogs = viewModel::clearLogs,
             onDismiss = { viewModel.setActiveSheet(ActiveSheet.NONE) }
         )
         ActiveSheet.NONE -> Unit

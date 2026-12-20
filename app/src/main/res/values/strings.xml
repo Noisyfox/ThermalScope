@@ -37,7 +37,7 @@
 
     <!-- Disconnected Card -->
     <string name="waiting_otg_title">Waiting for OTG Thermal Camera</string>
-    <string name="waiting_otg_desc">Supports Magnity Core / Mx series (VID 0x833C).\nPlug in your USB-C OTG camera and grant USB permission.</string>
+    <string name="waiting_otg_desc">Supports Magnity (VID 0x833C) &amp; HIKMICRO UVC (VID 0x2BDF).\nPlug in your USB-C OTG camera and grant USB (and camera for UVC) permission.</string>
     <string name="downloading_cali_progress">Initializing: downloading calibration (%1$d / %2$d KB)</string>
     <string name="grant_usb_prompt">Please approve the USB permission dialog</string>
     <string name="btn_scan_usb">Scan USB</string>
@@ -124,6 +124,11 @@
     <string name="btn_stop_demo">Stop Demo</string>
     <string name="btn_start_demo">Start Demo</string>
     <string name="btn_clear">Clear</string>
+    <string name="btn_copy_logs">Copy Logs</string>
+    <string name="btn_export_logs">Export / Share</string>
+    <string name="msg_logs_copied">Debug logs copied to clipboard</string>
+    <string name="msg_logs_export_failed">Failed to export debug logs</string>
+    <string name="share_logs_chooser_title">Share ThermalScope Debug Log</string>
     <string name="diag_logs_title">Live Protocol Logs (%1$d)</string>
 
     <!-- Gallery -->
@@ -138,7 +143,7 @@
     <!-- Feedback Banners -->
     <string name="msg_usb_detached">Thermal camera disconnected</string>
     <string name="msg_usb_permission_denied">USB permission denied</string>
-    <string name="msg_no_usb_device">No Magnity OTG camera detected (VID 0x833C)</string>
+    <string name="msg_no_usb_device">No Magnity (0x833C) or HIKMICRO (0x2BDF) OTG camera detected</string>
     <string name="msg_demo_ffc_done">Demo mode: FFC calibration done</string>
     <string name="msg_ffc_running">Running FFC shutter calibration…</string>
     <string name="msg_no_frame">No frame available to save</string>

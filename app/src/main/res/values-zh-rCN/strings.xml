@@ -37,7 +37,7 @@
 
     <!-- 未连接引导卡片 -->
     <string name="waiting_otg_title">等待连接 OTG 热成像摄像头</string>
-    <string name="waiting_otg_desc">支持巨哥 Magnity Core / Mx 系列 (VID 0x833C)\n请插入 Type-C OTG 摄像头并授予 USB 权限</string>
+    <string name="waiting_otg_desc">支持巨哥 Magnity (0x833C) 与海康微影 HIKMICRO UVC (0x2BDF)\n请插入 Type-C OTG 摄像头并授予 USB 权限（UVC 设备需同时授权相机权限）</string>
     <string name="downloading_cali_progress">首次初始化：下载校准表 (%1$d / %2$d KB)</string>
     <string name="grant_usb_prompt">请在系统弹窗中授予 USB 权限</string>
     <string name="btn_scan_usb">扫描 USB 设备</string>
@@ -124,6 +124,11 @@
     <string name="btn_stop_demo">关闭模拟源</string>
     <string name="btn_start_demo">开启模拟源</string>
     <string name="btn_clear">清空</string>
+    <string name="btn_copy_logs">复制日志</string>
+    <string name="btn_export_logs">导出分享</string>
+    <string name="msg_logs_copied">已复制调试日志到剪贴板</string>
+    <string name="msg_logs_export_failed">导出调试日志失败</string>
+    <string name="share_logs_chooser_title">分享 ThermalScope 调试日志</string>
     <string name="diag_logs_title">实时协议日志 (%1$d)</string>
 
     <!-- 相册 -->
@@ -138,7 +143,7 @@
     <!-- 提示消息 -->
     <string name="msg_usb_detached">热成像摄像头已拔出</string>
     <string name="msg_usb_permission_denied">未授予 USB 权限，无法连接热成像摄像头</string>
-    <string name="msg_no_usb_device">未检测到巨哥 OTG 热成像设备 (VID 0x833C)</string>
+    <string name="msg_no_usb_device">未检测到巨哥 (0x833C) 或海康微影 (0x2BDF) OTG 热成像设备</string>
     <string name="msg_demo_ffc_done">模拟模式：快门校准完成</string>
     <string name="msg_ffc_running">正在执行快门 FFC 校准…</string>
     <string name="msg_no_frame">当前无画面可保存</string>

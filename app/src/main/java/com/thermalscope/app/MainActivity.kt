@@ -1,11 +1,14 @@
 package com.thermalscope.app
 
+import android.Manifest
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.graphics.Color as AndroidColor
+import android.hardware.usb.UsbConstants
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbManager
 import android.os.Build
@@ -14,6 +17,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
@@ -47,6 +51,23 @@ class MainActivity : ComponentActivity() {
 
     private val viewModel: ThermalViewModel by viewModels()
     private lateinit var usbManager: UsbManager
+    private var pendingUsbDeviceForCameraPerm: UsbDevice? = null
+
+    private val cameraPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val dev = pendingUsbDeviceForCameraPerm
+        pendingUsbDeviceForCameraPerm = null
+        if (dev != null) {
+            if (granted) {
+                logForDevice(dev, "CAMERA permission granted; requesting USB permission")
+                requestUsbPermissionOnly(dev)
+            } else {
+                logForDevice(dev, "CAMERA permission denied (required by Android for UVC devices)")
+                viewModel.showBannerRes(R.string.msg_usb_permission_denied)
+            }
+        }
+    }
 
     private val usbReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -61,14 +82,23 @@ class MainActivity : ComponentActivity() {
                 ACTION_USB_PERMISSION -> {
                     val granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)
                     if (granted && device != null) {
+                        logForDevice(device, "USB permission granted")
                         viewModel.onUsbDeviceReady(device)
                     } else {
-                        viewModel.driver.log("USB permission denied by user")
+                        val camGranted = ContextCompat.checkSelfPermission(
+                            this@MainActivity,
+                            Manifest.permission.CAMERA
+                        ) == PackageManager.PERMISSION_GRANTED
+                        if (device != null) {
+                            logForDevice(device, "USB permission denied (cameraPerm=$camGranted)")
+                        } else {
+                            viewModel.driver.log("USB permission denied by user (device=null, cameraPerm=$camGranted)")
+                        }
                         viewModel.showBannerRes(R.string.msg_usb_permission_denied)
                     }
                 }
                 UsbManager.ACTION_USB_DEVICE_ATTACHED -> {
-                    if (device != null && viewModel.driver.isSupportedDevice(device)) {
+                    if (device != null && viewModel.isSupportedDevice(device)) {
                         requestOrConnect(device)
                     }
                 }
@@ -148,7 +178,7 @@ class MainActivity : ComponentActivity() {
                 @Suppress("DEPRECATION")
                 intent.getParcelableExtra(UsbManager.EXTRA_DEVICE)
             }
-            if (device != null && viewModel.driver.isSupportedDevice(device)) {
+            if (device != null && viewModel.isSupportedDevice(device)) {
                 requestOrConnect(device)
             }
         }
@@ -169,21 +199,57 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun scanAndConnectUsb(silentIfNone: Boolean) {
-        val devices = viewModel.driver.findConnectedCameras()
+        val devices = viewModel.findConnectedCameras()
         if (devices.isEmpty()) {
             if (!silentIfNone) {
                 viewModel.showBannerRes(R.string.msg_no_usb_device)
             }
             return
         }
-        requestOrConnect(devices.first())
+        // 手动点击「扫描 / 重扫 OTG」时强制重连，避免流卡死时被去重拦截
+        requestOrConnect(devices.first(), forceReconnect = !silentIfNone)
     }
 
-    private fun requestOrConnect(device: UsbDevice) {
-        if (viewModel.driver.hasPermission(device)) {
-            viewModel.onUsbDeviceReady(device)
+    private fun logForDevice(device: UsbDevice, message: String) {
+        if (viewModel.hikmicroDriver.isSupportedDevice(device)) {
+            viewModel.hikmicroDriver.log(message)
         } else {
-            viewModel.driver.markRequestingPermission()
+            viewModel.driver.log(message)
+        }
+    }
+
+    private fun isUvcDevice(device: UsbDevice): Boolean {
+        if (device.deviceClass == UsbConstants.USB_CLASS_VIDEO) return true
+        for (i in 0 until device.interfaceCount) {
+            if (device.getInterface(i).interfaceClass == UsbConstants.USB_CLASS_VIDEO) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun requestOrConnect(device: UsbDevice, forceReconnect: Boolean = false) {
+        if (viewModel.hasUsbPermission(device)) {
+            viewModel.onUsbDeviceReady(device, force = forceReconnect)
+            return
+        }
+        // Android 9+ 访问 UVC (0x0E) 视频类设备必须先持有 CAMERA 运行时权限，否则 UsbManager 会直接拒绝且不弹窗
+        if (isUvcDevice(device) &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED
+        ) {
+            logForDevice(device, "Requesting CAMERA permission before USB permission (UVC device)")
+            pendingUsbDeviceForCameraPerm = device
+            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+            return
+        }
+        requestUsbPermissionOnly(device, forceReconnect)
+    }
+
+    private fun requestUsbPermissionOnly(device: UsbDevice, forceReconnect: Boolean = false) {
+        if (viewModel.hasUsbPermission(device)) {
+            viewModel.onUsbDeviceReady(device, force = forceReconnect)
+        } else {
+            viewModel.markRequestingPermission(device)
             val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE
             } else {
