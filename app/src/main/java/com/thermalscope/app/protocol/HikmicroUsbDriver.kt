@@ -382,7 +382,7 @@ class HikmicroUsbDriver(
             val len = xuGetLen(conn, HikmicroProtocolConstants.CS_IMAGE, logLabel = "IMG_ENHANCE", pinned = true).coerceIn(1, 64)
             val buf = ByteArray(len)
             val n = xuGetCur(conn, HikmicroProtocolConstants.CS_IMAGE, buf)
-            val hdr = if (isProtocolV2 && n >= 0x19) 1 else 0
+            val hdr = HikmicroPackets.imageEnhancementHeaderLen(n, isProtocolV2)
             val palCode = if (n > hdr + 0x05) (buf[hdr + 0x05].toInt() and 0xFF) else -1
             if (palCode >= 0) {
                 _hardwarePalette.value = HikmicroHardwarePalette.fromCode(palCode)
@@ -822,7 +822,7 @@ class HikmicroUsbDriver(
                     return@withLock
                 }
                 val valid = raw.copyOf(n)
-                val recvHeaderLen = if (isProtocolV2 && (n == 0x09 || n == 0x19)) 1 else 0
+                val recvHeaderLen = HikmicroPackets.imageEnhancementHeaderLen(n, isProtocolV2)
                 val patched = HikmicroPackets.patchImageEnhancementPalette(valid, palette.code, recvHeaderLen) ?: return@withLock
                 if (!switchCommand(conn, sub, cs)) return@withLock
                 val writeLen = xuGetLen(conn, cs).coerceIn(0x08, 64)
@@ -903,7 +903,7 @@ class HikmicroUsbDriver(
                     return@withLock
                 }
                 val valid = raw.copyOf(n)
-                val recvHeaderLen = if (isProtocolV2 && (n == 0x09 || n == 0x19)) 1 else 0
+                val recvHeaderLen = HikmicroPackets.imageEnhancementHeaderLen(n, isProtocolV2)
                 val patched = HikmicroPackets.patchImageEnhancement(
                     received = valid,
                     recvHeaderLen = recvHeaderLen,

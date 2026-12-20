@@ -648,7 +648,12 @@ private fun CameraBottomBar(
             )
         }
 
-        NativeCircleAction(Icons.Outlined.Palette, str(uiState.palette.labelRes()), onClick = onPalette)
+        val paletteLabel = if (uiState.isHikmicroActive) {
+            uiState.hikmicroHardwarePalette.displayNameZh
+        } else {
+            str(uiState.palette.labelRes())
+        }
+        NativeCircleAction(Icons.Outlined.Palette, paletteLabel, onClick = onPalette)
     }
 }
 

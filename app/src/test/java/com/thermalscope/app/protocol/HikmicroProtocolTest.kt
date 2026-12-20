@@ -251,6 +251,21 @@ class HikmicroProtocolTest {
     }
 
     @Test
+    fun `palette read and update agree on compact and extended enhancement headers`() {
+        val fusion = byteArrayOf(1, 2, 51, 50, 50, 10, 1, 50)
+        for (size in listOf(8, 24)) {
+            for (header in 0..1) {
+                val raw = ByteArray(header) + fusion.copyOf(size)
+                val offset = HikmicroPackets.imageEnhancementHeaderLen(raw.size, isProtocolV2 = true)
+                assertEquals(header, offset)
+                assertEquals(HikmicroHardwarePalette.FUSION_1, HikmicroHardwarePalette.fromCode(raw[offset + 5].toInt()))
+                val rainbow = HikmicroPackets.patchImageEnhancementPalette(raw, HikmicroHardwarePalette.RAINBOW.code, offset)
+                assertArrayEquals(fusion.copyOf(size).apply { this[5] = 11 }, rainbow)
+            }
+        }
+    }
+
+    @Test
     fun `patchImageEnhancementPalette strips 1B UVC20 recv header and updates offset 0x05`() {
         val received = ByteArray(1 + 0x18) { idx -> (idx + 10).toByte() }
         val patched = HikmicroPackets.patchImageEnhancementPalette(received, HikmicroHardwarePalette.IRONBOW_1.code, recvHeaderLen = 1)

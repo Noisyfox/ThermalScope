@@ -421,6 +421,10 @@ object HikmicroPackets {
         return out
     }
 
+    /** 8B 和 24B 图像增强参数在部分 UVC 2.0 固件上带 1B 接收状态头。 */
+    fun imageEnhancementHeaderLen(length: Int, isProtocolV2: Boolean): Int =
+        if (isProtocolV2 && (length == 9 || length == 25)) 1 else 0
+
     /**
      * Read-Modify-Write 修改 `USB_IMAGE_ENHANCEMENT` (`CS=0x02, sub=0x05`, 24B 发送线格式)。
      * - UVC 2.0 `GET_CUR` 前带 1B 状态头（总长 25B），剥头后 `send[0] = byChannelID = 1`。
