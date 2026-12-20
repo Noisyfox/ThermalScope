@@ -5,7 +5,7 @@
 <h1 align="center">ThermalScope</h1>
 
 <p align="center">
-  <b>A clean, modern, 64-bit native Kotlin Android app & open USB OTG driver for Magnity (巨哥电子) thermal cameras.</b>
+  <b>A clean, modern, 64-bit native Kotlin Android app & open USB OTG driver for Magnity (巨哥电子) and HIKMICRO (海康微影) thermal cameras.</b>
 </p>
 
 <p align="center">
@@ -16,9 +16,9 @@
 
 ## Overview
 
-**ThermalScope** is a ground-up rewrite of the companion Android app for **Magnity (巨哥电子) MAG-Core / MAG-Mx** USB OTG thermal imaging cameras (`VID 0x833C`, `PID 0x0001` / `0x0002`).
+**ThermalScope** (v1.3.0) is a ground-up 64-bit pure Kotlin Android thermal imaging app supporting both **Magnity (巨哥电子) MAG-Core / MAG-Mx** (`VID 0x833C`, `PID 0x0001` / `0x0002`) and **HIKMICRO (海康微影) UVC + XU** (`VID 0x2BDF`, `PID 0x0101` / UVC 2.0) USB OTG thermal cameras.
 
-The legacy vendor app targeted Android 7.1 (`targetSdk 25`), shipped only 32-bit `armeabi-v7a` `libusb` binaries, and suffered from frequent crashes, USB permission failures on Android 12–16, and a cluttered UI. ThermalScope replaces the entire stack with a **100% pure Kotlin `UsbDeviceConnection` driver**, a **Planck LWIR radiometric engine**, and a **Material 3 minimalist camera UI** — resulting in a ~1.1 MB release APK with full 64-bit (`arm64-v8a`) compatibility.
+The legacy vendor apps shipped 32-bit native `.so` / `libusb` binaries, suffered from USB permission failures on modern Android, and had cluttered UIs. ThermalScope replaces the stack with **100% pure Kotlin `UsbDeviceConnection` drivers**, a **Planck LWIR radiometric engine**, and a **Material 3 minimalist camera UI** — with full 64-bit (`arm64-v8a`) compatibility and zero native `.so` dependencies.
 
 ## Features
 
@@ -36,8 +36,15 @@ The legacy vendor app targeted Android 7.1 (`targetSdk 25`), shipped only 32-bit
   - Low-frequency settings tucked cleanly into the top-right drawer: Manual Span, Isotherm, High/Low Temperature Alarm with vibration, 90° Rotation & Mirror, Emissivity/Ambient parameters, Language (`Follow System` / `简体中文` / `English`), and live USB Protocol Diagnostics Log.
 - **Full Bilingual UI (English & 简体中文)**
   - Automatically follows your Android system language by default, with instant in-app switching (`Follow System / 简体中文 / English`) in Settings without restarting the Activity or interrupting the USB camera stream.
-- **Scoped-Storage MediaStore Gallery & Demo Mode**
+- **Pure Kotlin HIKMICRO UVC + XU Driver (`HikmicroUsbDriver`, new in v1.3.0)**
+  - Real-time 25 FPS UVC Bulk MJPEG video streaming with strict UVC payload header validation, plus parallel low-frequency `USB_JPEGPIC_WITH_APPENDDATA` (P2P full-frame float32 temperature matrix) polling.
+  - Full UVC Extension Unit (XU) control compatible with both compact `V5.5.10` (32B/8B/4B) and extended (47B/24B/29B) firmwares via safe Read-Modify-Write.
+  - **Dual Measurement Modes**: switch between **App P2P Mode** (software ROI spot/line/rect + full-frame analysis) and **Hardware OSD Mode** (camera-rendered Max / Min / Avg / Center* overlays with quick toggle chips right on the main screen; center toggle adapts automatically to firmware capability).
+  - **15 Hardware Palettes & Advanced Image Controls** (HIKMICRO-exclusive): 1-to-1 mapped camera palettes (`WhiteHot`, `BlackHot`, `Fusion1/2`, `Rainbow`, `Ironbow1/2`, `DarkBrown`, `Color1/2`, `IceFire`, `Rain`, `RedHot`, `GreenHot`, `DeepBlue`), Brightness, Contrast, Normal/Expert Digital Noise Reduction (General/Spatial/Temporal), LSE Detail Enhancement, Hardware Flip/Mirror, Corridor Rotation, and verified FFC shutter calibration (`sub=0x04` + `CS_COMMAND_STATE=0x06` polling).
+  - **Synchronized Capture & Raw UVC Snapshot**: captures synchronized non-freeze P2P temperature + JPEG frames (with aspect-ratio-correct rendering and Spot/Line/Rect overlays) or direct raw UVC snapshots in Hardware OSD mode.
+- **Scoped-Storage MediaStore Gallery, Diagnostics & Demo Mode**
   - Saves high-resolution annotated thermal snapshots (`Pictures/ThermalScope`) with zero legacy storage permissions; Android 11+ safe delete confirmation.
+  - Thread-safe `ProtocolLogBuffer` preserving handshake/session logs + rolling runtime logs with one-tap export for field debugging.
   - Built-in 256×192 @ 25 FPS simulated thermal source for testing without hardware attached.
 
 ## Screenshots
@@ -50,11 +57,11 @@ The legacy vendor app targeted Android 7.1 (`targetSdk 25`), shipped only 32-bit
 
 ## Supported Hardware & Protocol
 
-| Parameter | CoreSDK Mode (Full Support) | ThermoGroup Mode (Detected) |
-| :--- | :--- | :--- |
-| **USB VID / PID** | `0x833C` / `0x0001` | `0x833C` / `0x0002` |
-| **Models** | MAG-160Core / 256Core / 384Core / 640Core / Mx | C1 / M3 / M6 |
-| **Endpoints** | `0x03` (CMD OUT), `0x82` (CMD IN), `0x81` (Stream IN), `0x83`/`0x84` (Cali IN) | `0x01` (CMD OUT), `0x82` (IN) |
+| Parameter | Magnity CoreSDK (Full) | Magnity ThermoGroup (Detected) | HIKMICRO UVC + XU (Full, v1.3.0) |
+| :--- | :--- | :--- | :--- |
+| **USB VID / PID** | `0x833C` / `0x0001` | `0x833C` / `0x0002` | `0x2BDF` / `0x0101` (and `0x2BDF` UVC) |
+| **Models** | MAG-160Core / 256Core / 384Core / 640Core / Mx | C1 / M3 / M6 | HIKMICRO USB Thermal Modules (e.g. V5.5.10+) |
+| **Transport / Endpoints** | `0x03` (CMD OUT), `0x82` (CMD IN), `0x81` (Stream IN), `0x83`/`0x84` (Cali IN) | `0x01` (CMD OUT), `0x82` (IN) | Standard UVC Bulk MJPEG (`EP 0x81`) + XU Control (`CS 0x02/0x03/0x04/0x06`) |
 
 See [PROTOCOL.md](PROTOCOL.md) for the complete reverse-engineered binary command table, frame layout, and calibration file format.
 
@@ -80,11 +87,13 @@ See [PROTOCOL.md](PROTOCOL.md) for the complete reverse-engineered binary comman
 
 ## 中文简介
 
-**ThermalScope（热成像仪）** 是面向**巨哥电子 (Magnity) MAG-Core / MAG-Mx** 系列 USB OTG 热成像摄像头（`VID 0x833C`, `PID 0x0001 / 0x0002`）从零重写的现代 64 位 Android 应用。
+**ThermalScope（热成像仪）v1.3.0** 是面向**巨哥电子 (Magnity) MAG-Core / MAG-Mx**（`VID 0x833C`）与**海康微影 (HIKMICRO) UVC+XU**（`VID 0x2BDF`）USB OTG 热成像摄像头的纯 Kotlin 64 位 Android 应用。
 
-- **彻底摆脱 32 位 libusb 闪退**：采用纯 Kotlin Android `UsbDeviceConnection.bulkTransfer()`（严格遵守 16 KB `usbfs` 分块限制），兼容 Android 8–16（API 26–36），R8 精简发布包仅 **1.1 MB**。
-- **完整协议与辐射测温**：完整实现信息块读取、校准表缓存与分块下载、快门 FFC 本底采集、实时帧同步（`0x1BB1B11B` / `0x1BB1B11C`）、普朗克辐射发射率修正、13 种专业伪彩色板及点/线/框 ROI 测温。
-- **清新极简相机体验**：Material 3 浅白极简视觉 + 单色线性图标，高频功能（测温模式条、拍照、冻结、FFC 校准、相册、色板）触手可及，低频设置统一收进右上角抽屉，并内置模拟热源与实时 USB 协议诊断日志。
+- **彻底摆脱 32 位原生库闪退**：采用 100% 纯 Kotlin Android `UsbDeviceConnection` 实现，零 `.so` 原生库依赖，兼容 Android 8–16（API 26–36）。
+- **双品牌完整协议支持**：
+  - **巨哥电子 CoreSDK**：信息块读取、校准表缓存与分块下载、快门 FFC、实时帧同步（`0x1BB1B11B` / `0x1BB1B11C`）、普朗克辐射发射率修正与 13 种软件伪彩色板。
+  - **海康微影 UVC+XU（v1.3.0 新增）**：25 FPS UVC 原画实时预览 + P2P 温度矩阵同步抓拍、双测温模式（App P2P / 硬件 OSD）、主界面硬件 OSD 快捷开关（自适应 V5.5.10 32B 与新固件 47B）、15 种硬件伪彩色板、亮度/对比度/普通及专家降噪/细节增强/镜像/旋转控制与快门 FFC 校准。
+- **清新极简相机体验与可观测诊断**：Material 3 浅白极简视觉、点/线/框 ROI 测温、自动归约冗余几何变换、线程安全协议日志缓冲与一键导出。
 
 完整中文说明请查看 [README_ZH.md](README_ZH.md)，底层二进制通信协议规范请查看 [PROTOCOL.md](PROTOCOL.md)。
 
