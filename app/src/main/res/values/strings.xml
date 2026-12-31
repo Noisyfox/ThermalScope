@@ -29,6 +29,11 @@
 
     <!-- Bottom Camera Bar -->
     <string name="action_gallery">Gallery</string>
+    <string name="action_fusion_on">Fusion</string>
+    <string name="action_fusion_off">Thermal only</string>
+    <string name="label_fusion_opacity">Thermal opacity</string>
+    <string name="msg_fusion_permission">Camera permission is needed to show the phone camera in fusion mode.</string>
+    <string name="msg_fusion_camera_unavailable">The phone’s rear camera is unavailable.</string>
     <string name="action_freeze">Freeze</string>
     <string name="action_resume">Resume</string>
     <string name="action_calibrate">FFC</string>

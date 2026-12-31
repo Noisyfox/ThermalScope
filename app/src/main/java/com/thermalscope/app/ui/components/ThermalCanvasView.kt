@@ -1,5 +1,6 @@
 package com.thermalscope.app.ui.components
 
+import android.graphics.Bitmap
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -30,6 +31,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -37,6 +41,8 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import com.thermalscope.app.thermal.FusionAlignment
+import com.thermalscope.app.thermal.FusionRenderer
 import androidx.compose.ui.unit.sp
 import com.thermalscope.app.R
 import com.thermalscope.app.protocol.PlanckRadiometry
@@ -69,7 +75,9 @@ fun ThermalCanvasView(
     onAddSpot: (Float, Float) -> Unit,
     onAddLine: (Float, Float, Float, Float) -> Unit,
     onAddRect: (Float, Float, Float, Float) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    visibleFrame: Bitmap? = null,
+    thermalOpacity: Float = 0.55f
 ) {
     val aspect = (frame.width.toFloat() / frame.height.toFloat()).coerceIn(0.45f, 2.2f)
     var canvasSize by remember { mutableStateOf(IntSize.Zero) }
@@ -138,12 +146,24 @@ fun ThermalCanvasView(
                     }
                 }
         ) {
-            Image(
-                bitmap = frame.bitmap.asImageBitmap(),
-                contentDescription = "实时热成像画面",
-                contentScale = ContentScale.FillBounds,
-                modifier = Modifier.fillMaxSize()
-            )
+            if (visibleFrame != null) {
+                val renderer = remember { FusionRenderer() }
+                Canvas(Modifier.fillMaxSize().testTag("fusion_preview")) {
+                    drawIntoCanvas { canvas ->
+                        renderer.draw(
+                            canvas.nativeCanvas, size.width, size.height,
+                            frame.bitmap, visibleFrame, FusionAlignment(), thermalOpacity
+                        )
+                    }
+                }
+            } else {
+                Image(
+                    bitmap = frame.bitmap.asImageBitmap(),
+                    contentDescription = "实时热成像画面",
+                    contentScale = ContentScale.FillBounds,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
 
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val w = size.width

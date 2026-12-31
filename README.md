@@ -18,7 +18,7 @@
 
 **ThermalScope** (v1.3.2) is a ground-up 64-bit pure Kotlin Android thermal imaging app supporting both **Magnity (巨哥电子) MAG-Core / MAG-Mx** (`VID 0x833C`, `PID 0x0001` / `0x0002`) and **HIKMICRO (海康微影) UVC + XU** (`VID 0x2BDF`, `PID 0x0101` / UVC 2.0) USB OTG thermal cameras.
 
-The legacy vendor apps shipped 32-bit native `.so` / `libusb` binaries, suffered from USB permission failures on modern Android, and had cluttered UIs. ThermalScope replaces the stack with **100% pure Kotlin `UsbDeviceConnection` drivers**, a **Planck LWIR radiometric engine**, and a **Material 3 minimalist camera UI** — with full 64-bit (`arm64-v8a`) compatibility and zero native `.so` dependencies.
+The legacy vendor apps shipped 32-bit native `.so` / `libusb` binaries, suffered from USB permission failures on modern Android, and had cluttered UIs. ThermalScope uses **Kotlin `UsbDeviceConnection` drivers**, a **Planck LWIR radiometric engine**, and a **Material 3 camera UI**, with full 64-bit (`arm64-v8a`) compatibility. The phone camera uses AndroidX CameraX.
 
 ## Features
 
@@ -89,7 +89,7 @@ See [PROTOCOL.md](PROTOCOL.md) for the complete reverse-engineered binary comman
 
 **ThermalScope（热成像仪）v1.3.2** 是面向**巨哥电子 (Magnity) MAG-Core / MAG-Mx**（`VID 0x833C`）与**海康微影 (HIKMICRO) UVC+XU**（`VID 0x2BDF`）USB OTG 热成像摄像头的纯 Kotlin 64 位 Android 应用。
 
-- **彻底摆脱 32 位原生库闪退**：采用 100% 纯 Kotlin Android `UsbDeviceConnection` 实现，零 `.so` 原生库依赖，兼容 Android 8–16（API 26–36）。
+- **64 位 USB 驱动**：使用 Kotlin 调用 Android `UsbDeviceConnection`，兼容 Android 8–16（API 26–36）。手机摄像头通过 AndroidX CameraX 接入。
 - **双品牌完整协议支持**：
   - **巨哥电子 CoreSDK**：信息块读取、校准表缓存与分块下载、快门 FFC、实时帧同步（`0x1BB1B11B` / `0x1BB1B11C`）、普朗克辐射发射率修正与 13 种软件伪彩色板。
   - **海康微影 UVC+XU（v1.3.0 新增）**：25 FPS UVC 原画实时预览 + P2P 温度矩阵同步抓拍、双测温模式（App P2P / 硬件 OSD）、主界面硬件 OSD 快捷开关（自适应 V5.5.10 32B 与新固件 47B）、15 种硬件伪彩色板、亮度/对比度/普通及专家降噪/细节增强/镜像/旋转控制与快门 FFC 校准。

@@ -1,5 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="action_fusion_on">融合</string>
+    <string name="action_fusion_off">纯热像</string>
+    <string name="label_fusion_opacity">热图不透明度</string>
+    <string name="msg_fusion_permission">融合显示需要相机权限才能使用手机摄像头。</string>
+    <string name="msg_fusion_camera_unavailable">手机后置摄像头不可用。</string>
     <string name="app_name">热成像仪</string>
 
     <!-- 状态与顶栏 -->

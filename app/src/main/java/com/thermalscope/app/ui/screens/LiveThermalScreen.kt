@@ -1,6 +1,11 @@
 package com.thermalscope.app.ui.screens
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
@@ -57,6 +62,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedIconButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
 import androidx.compose.material3.SecondaryTabRow
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
@@ -67,7 +73,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -77,9 +87,12 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import com.thermalscope.app.R
 import com.thermalscope.app.protocol.ConnectionState
 import com.thermalscope.app.protocol.HikmicroHardwareOsdConfig
@@ -94,6 +107,7 @@ import com.thermalscope.app.ui.components.DiagnosticsSheet
 import com.thermalscope.app.ui.components.PaletteSheet
 import com.thermalscope.app.ui.components.ThermalCanvasView
 import com.thermalscope.app.ui.components.UnifiedSettingsSheet
+import com.thermalscope.app.ui.components.VisibleCamera
 import com.thermalscope.app.ui.labelRes
 import com.thermalscope.app.ui.str
 import com.thermalscope.app.ui.theme.ThermalAccent
@@ -118,6 +132,30 @@ fun LiveThermalScreen(
     val haptic = LocalHapticFeedback.current
     val flashAlpha = remember { Animatable(0f) }
     val snackbarHostState = remember { SnackbarHostState() }
+    val frame = uiState.renderedFrame
+    val isHikHwOsd = uiState.isHikmicroActive &&
+        uiState.hikmicroMeasurementMode == HikmicroMeasurementMode.HARDWARE_OSD
+    var fusionEnabled by rememberSaveable { mutableStateOf(false) }
+    var thermalOpacity by rememberSaveable { mutableFloatStateOf(0.55f) }
+    var visibleFrame by remember { mutableStateOf<Bitmap?>(null) }
+    val canFuse = frame != null && !isHikHwOsd && uiState.currentScreen == AppScreen.LIVE
+    val cameraPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        fusionEnabled = granted
+        if (!granted) viewModel.showBannerRes(R.string.msg_fusion_permission)
+    }
+
+    LaunchedEffect(canFuse, fusionEnabled) {
+        if (!canFuse || !fusionEnabled) visibleFrame = null
+    }
+    if (canFuse && fusionEnabled && !uiState.isPaused) {
+        VisibleCamera(
+            onFrame = { visibleFrame = it },
+            onUnavailable = {
+                fusionEnabled = false
+                viewModel.showBannerRes(R.string.msg_fusion_camera_unavailable)
+            }
+        )
+    }
 
     LaunchedEffect(uiState.captureFlashTick) {
         if (uiState.captureFlashTick > 0L) {
@@ -161,9 +199,6 @@ fun LiveThermalScreen(
                     .fillMaxWidth(),
                 contentAlignment = Alignment.Center
             ) {
-                val frame = uiState.renderedFrame
-                val isHikHwOsd = uiState.isHikmicroActive &&
-                    uiState.hikmicroMeasurementMode == HikmicroMeasurementMode.HARDWARE_OSD
                 if (frame != null) {
                     ThermalCanvasView(
                         frame = frame,
@@ -174,6 +209,8 @@ fun LiveThermalScreen(
                         showTempOverlayChrome = !isHikHwOsd,
                         roiToolMode = if (isHikHwOsd && uiState.roiToolMode != RoiToolMode.SPOT) RoiToolMode.NONE else uiState.roiToolMode,
                         roiMeasurements = uiState.roiMeasurements,
+                        visibleFrame = visibleFrame.takeIf { canFuse && fusionEnabled },
+                        thermalOpacity = thermalOpacity,
                         onAddSpot = { nx, ny ->
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             viewModel.createSpotRoi(nx, ny)
@@ -312,6 +349,33 @@ fun LiveThermalScreen(
                 },
                 onClearRois = viewModel::clearAllRois
             )
+
+            if (canFuse) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    OutlinedButton(onClick = {
+                        if (fusionEnabled) {
+                            fusionEnabled = false
+                        } else if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                            fusionEnabled = true
+                        } else {
+                            cameraPermission.launch(Manifest.permission.CAMERA)
+                        }
+                    }) {
+                        Text(str(if (fusionEnabled) R.string.action_fusion_off else R.string.action_fusion_on))
+                    }
+                    if (fusionEnabled) {
+                        val opacityLabel = str(R.string.label_fusion_opacity)
+                        Slider(
+                            value = thermalOpacity,
+                            onValueChange = { thermalOpacity = it },
+                            modifier = Modifier.weight(1f).semantics { contentDescription = opacityLabel }
+                        )
+                    }
+                }
+            }
 
             CameraBottomBar(
                 uiState = uiState,
