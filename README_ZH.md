@@ -14,12 +14,12 @@
 
 **ThermalScope（v1.3.2）** 是面向 **巨哥电子 (Magnity) MAG-Core / MAG-Mx**（`VID 0x833C`, `PID 0x0001 / 0x0002`）与 **海康微影 (HIKMICRO) UVC + XU**（`VID 0x2BDF`, `PID 0x0101`）手机 OTG 热成像摄像头的现代 64 位 Android 客户端。
 
-针对原厂旧版 App 仅提供 32 位原生库、Android 12+ 权限崩溃、界面繁杂等痛点，本项目以 **100% 纯 Kotlin + Jetpack Compose + Material 3** 实现全部 USB 驱动、测温与交互界面，零 `.so` 原生库依赖。
+针对原厂旧版 App 的 32 位原生库兼容性、USB 权限和界面问题，本项目采用 **Kotlin USB 驱动、Jetpack Compose 和 Material 3**，并通过 AndroidX CameraX 接入手机摄像头。
 
 ## 核心特性
 
 - **纯 Kotlin 64 位 USB OTG 驱动 (`MagnityUsbDriver`)**
-  - 基于 Android 原生 `UsbManager` / `UsbDeviceConnection.bulkTransfer()`，零 `.so` 原生库依赖，彻底杜绝 32 位兼容与 native 崩溃。
+  - 使用 Android `UsbManager` / `UsbDeviceConnection.bulkTransfer()` 直接采集热像数据。
   - 严格遵守 Linux `usbfs` 单次 `16384 B` 传输上限，互斥序列化连接生命周期，完美支持热插拔与 Android 12–16 USB 权限规范。
   - 完整支持 CoreSDK (`0x833C:0x0001`) 协议：相机信息块 1/2 握手、校准表 (`magcore.cali`) 本地缓存与分块下载、快门 FFC 本底采集与实时帧同步解析。
 - **辐射测温与专业分析**

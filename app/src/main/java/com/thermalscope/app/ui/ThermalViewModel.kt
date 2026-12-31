@@ -1,5 +1,4 @@
 package com.thermalscope.app.ui
-
 import android.app.Application
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -38,6 +37,7 @@ import com.thermalscope.app.thermal.CapturedPhoto
 import com.thermalscope.app.thermal.CorrectionParams
 import com.thermalscope.app.thermal.EnhancementConfig
 import com.thermalscope.app.thermal.ImageTransform
+import com.thermalscope.app.thermal.FusionAlignment
 import com.thermalscope.app.thermal.RenderedThermalFrame
 import com.thermalscope.app.thermal.RoiCalculator
 import com.thermalscope.app.thermal.RoiMeasurement
@@ -88,6 +88,7 @@ data class ThermalUiState(
     val rois: List<RoiShape> = emptyList(),
     val roiMeasurements: List<RoiMeasurement> = emptyList(),
     val renderedFrame: RenderedThermalFrame? = null,
+    val thermalSourceId: String? = null,
     val fps: Float = 0f,
     val statusBanner: String? = null,
     val captureFlashTick: Long = 0L,
@@ -349,15 +350,17 @@ class ThermalViewModel(application: Application) : AndroidViewModel(application)
 
     fun onUsbDeviceReady(device: UsbDevice, force: Boolean = false) {
         stopDemoMode()
+        val serial = runCatching { device.serialNumber }.getOrNull().orEmpty()
+        val sourceId = "usb_${device.vendorId}_${device.productId}_$serial"
         if (hikmicroDriver.isSupportedDevice(device)) {
             driver.disconnect()
             activeVendor = ActiveCameraVendor.HIKMICRO
-            _uiState.update { it.copy(isHikmicroActive = true) }
+            _uiState.update { it.copy(isHikmicroActive = true, thermalSourceId = sourceId) }
             hikmicroDriver.connect(device, force = force)
         } else {
             hikmicroDriver.disconnect()
             activeVendor = ActiveCameraVendor.MAGNITY
-            _uiState.update { it.copy(isHikmicroActive = false) }
+            _uiState.update { it.copy(isHikmicroActive = false, thermalSourceId = sourceId) }
             driver.connect(device)
         }
     }
@@ -368,7 +371,7 @@ class ThermalViewModel(application: Application) : AndroidViewModel(application)
             hikmicroDriver.disconnect()
             if (activeVendor == ActiveCameraVendor.HIKMICRO) {
                 activeVendor = ActiveCameraVendor.NONE
-                _uiState.update { it.copy(isHikmicroActive = false) }
+                _uiState.update { it.copy(isHikmicroActive = false, thermalSourceId = null) }
             }
             showBannerRes(R.string.msg_usb_detached)
         } else if (driver.isSupportedDevice(device)) {
@@ -376,6 +379,7 @@ class ThermalViewModel(application: Application) : AndroidViewModel(application)
             driver.disconnect()
             if (activeVendor == ActiveCameraVendor.MAGNITY) {
                 activeVendor = ActiveCameraVendor.NONE
+                _uiState.update { it.copy(thermalSourceId = null) }
             }
             showBannerRes(R.string.msg_usb_detached)
         }
@@ -856,6 +860,41 @@ class ThermalViewModel(application: Application) : AndroidViewModel(application)
         _uiState.update { it.copy(currentScreen = screen, activeSheet = ActiveSheet.NONE) }
         if (screen == AppScreen.GALLERY) {
             refreshGallery()
+        }
+    }
+
+    internal fun captureFusionSnapshot(
+        state: ThermalUiState,
+        visible: Bitmap,
+        alignment: FusionAlignment,
+        thermalOpacity: Float
+    ) {
+        val frame = state.renderedFrame ?: return
+        if (frame.temperaturesC.isEmpty() || state.isFfcRunning) {
+            showBannerRes(R.string.msg_fusion_wait_thermal)
+            return
+        }
+        _uiState.update { it.copy(captureFlashTick = System.currentTimeMillis()) }
+        viewModelScope.launch {
+            val saved = ThermalMediaStore.saveFusionPair(
+                context = getApplication(),
+                frame = frame,
+                visible = visible,
+                alignment = alignment,
+                thermalOpacity = thermalOpacity,
+                palette = state.palette,
+                unit = state.unit,
+                roiMeasurements = state.roiMeasurements,
+                emissivity = state.correction.emissivity,
+                showCenterCross = state.showCenterCross,
+                includeScale = !state.isHikmicroActive
+            )
+            if (saved) {
+                showBannerRes(R.string.msg_fusion_pair_saved)
+                refreshGallery()
+            } else {
+                showBannerRes(R.string.msg_save_failed)
+            }
         }
     }
 

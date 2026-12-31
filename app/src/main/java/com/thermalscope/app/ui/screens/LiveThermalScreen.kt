@@ -1,6 +1,11 @@
 package com.thermalscope.app.ui.screens
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
@@ -48,6 +53,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
@@ -57,6 +63,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedIconButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
 import androidx.compose.material3.SecondaryTabRow
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
@@ -67,7 +74,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -76,15 +87,26 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import com.thermalscope.app.R
 import com.thermalscope.app.protocol.ConnectionState
 import com.thermalscope.app.protocol.HikmicroHardwareOsdConfig
 import com.thermalscope.app.protocol.HikmicroMeasurementMode
 import com.thermalscope.app.protocol.PlanckRadiometry
+import com.thermalscope.app.storage.ThermalPreferences
+import com.thermalscope.app.thermal.FusionAlignment
+import com.thermalscope.app.thermal.FusionDistance
 import com.thermalscope.app.thermal.RoiToolMode
 import com.thermalscope.app.ui.ActiveSheet
 import com.thermalscope.app.ui.AppScreen
@@ -94,6 +116,8 @@ import com.thermalscope.app.ui.components.DiagnosticsSheet
 import com.thermalscope.app.ui.components.PaletteSheet
 import com.thermalscope.app.ui.components.ThermalCanvasView
 import com.thermalscope.app.ui.components.UnifiedSettingsSheet
+import com.thermalscope.app.ui.components.VisibleCamera
+import com.thermalscope.app.ui.components.VisibleFrame
 import com.thermalscope.app.ui.labelRes
 import com.thermalscope.app.ui.str
 import com.thermalscope.app.ui.theme.ThermalAccent
@@ -118,6 +142,53 @@ fun LiveThermalScreen(
     val haptic = LocalHapticFeedback.current
     val flashAlpha = remember { Animatable(0f) }
     val snackbarHostState = remember { SnackbarHostState() }
+    val frame = uiState.renderedFrame
+    val isHikHwOsd = uiState.isHikmicroActive &&
+        uiState.hikmicroMeasurementMode == HikmicroMeasurementMode.HARDWARE_OSD
+    var fusionEnabled by rememberSaveable { mutableStateOf(false) }
+    var thermalOpacity by rememberSaveable { mutableFloatStateOf(0.55f) }
+    val canFuse = frame != null && !isHikHwOsd && uiState.currentScreen == AppScreen.LIVE
+    val preferences = remember(context.applicationContext) { ThermalPreferences(context.applicationContext) }
+    val orientation = LocalConfiguration.current.orientation
+    val displayRotation = LocalView.current.display?.rotation
+    val imageSettings = uiState.hikmicroImageSettings
+    val sourceId = if (uiState.isDemoMode) "demo" else uiState.thermalSourceId
+    val profile = "$sourceId/$orientation/$displayRotation/${frame?.width}x${frame?.height}/" +
+        "${uiState.transform.normalized()}/${imageSettings.imageFlipStyle}/${imageSettings.corridorRotate}"
+    var visibleFrame by remember(profile) { mutableStateOf<VisibleFrame?>(null) }
+    var distance by rememberSaveable { mutableStateOf(FusionDistance.FAR) }
+    var alignment by remember(profile, distance) { mutableStateOf(preferences.loadFusionAlignment(profile, distance)) }
+    var calibrationDraft by remember(profile, distance) { mutableStateOf<FusionAlignment?>(null) }
+    val activeDraft = calibrationDraft.takeIf { canFuse && fusionEnabled }
+    val cameraPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        fusionEnabled = granted
+        if (!granted) viewModel.showBannerRes(R.string.msg_fusion_permission)
+    }
+    var pendingCapture by remember { mutableStateOf<(() -> Unit)?>(null) }
+    val storagePermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        val capture = pendingCapture
+        pendingCapture = null
+        if (granted) capture?.invoke() else viewModel.showBannerRes(R.string.msg_photo_storage_permission)
+    }
+
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
+        if (!uiState.isPaused) visibleFrame = null
+    }
+    LaunchedEffect(canFuse, fusionEnabled) {
+        if (!canFuse || !fusionEnabled) {
+            visibleFrame = null
+            calibrationDraft = null
+        }
+    }
+    if (canFuse && fusionEnabled && !uiState.isPaused) {
+        VisibleCamera(
+            onFrame = { visibleFrame = it },
+            onUnavailable = {
+                fusionEnabled = false
+                viewModel.showBannerRes(R.string.msg_fusion_camera_unavailable)
+            }
+        )
+    }
 
     LaunchedEffect(uiState.captureFlashTick) {
         if (uiState.captureFlashTick > 0L) {
@@ -136,6 +207,9 @@ fun LiveThermalScreen(
 
     BackHandler(enabled = uiState.activeSheet != ActiveSheet.NONE) {
         viewModel.setActiveSheet(ActiveSheet.NONE)
+    }
+    BackHandler(enabled = activeDraft != null && uiState.activeSheet == ActiveSheet.NONE) {
+        calibrationDraft = null
     }
 
     Scaffold(
@@ -161,19 +235,20 @@ fun LiveThermalScreen(
                     .fillMaxWidth(),
                 contentAlignment = Alignment.Center
             ) {
-                val frame = uiState.renderedFrame
-                val isHikHwOsd = uiState.isHikmicroActive &&
-                    uiState.hikmicroMeasurementMode == HikmicroMeasurementMode.HARDWARE_OSD
                 if (frame != null) {
                     ThermalCanvasView(
                         frame = frame,
                         palette = uiState.palette,
                         unit = uiState.unit,
-                        showMaxMinTrace = if (isHikHwOsd) false else uiState.showMaxMinTrace,
-                        showCenterCross = if (isHikHwOsd) false else uiState.showCenterCross,
-                        showTempOverlayChrome = !isHikHwOsd,
-                        roiToolMode = if (isHikHwOsd && uiState.roiToolMode != RoiToolMode.SPOT) RoiToolMode.NONE else uiState.roiToolMode,
-                        roiMeasurements = uiState.roiMeasurements,
+                        showMaxMinTrace = !isHikHwOsd && activeDraft == null && uiState.showMaxMinTrace,
+                        showCenterCross = !isHikHwOsd && activeDraft == null && uiState.showCenterCross,
+                        showTempOverlayChrome = !isHikHwOsd && activeDraft == null,
+                        roiToolMode = if (activeDraft != null || (isHikHwOsd && uiState.roiToolMode != RoiToolMode.SPOT)) RoiToolMode.NONE else uiState.roiToolMode,
+                        roiMeasurements = if (activeDraft == null) uiState.roiMeasurements else emptyList(),
+                        visibleFrame = visibleFrame?.bitmap.takeIf { canFuse && fusionEnabled },
+                        thermalOpacity = if (activeDraft == null) thermalOpacity else 0.55f,
+                        fusionAlignment = activeDraft ?: alignment ?: FusionAlignment(),
+                        onCalibrateFusion = if (activeDraft == null) null else { updated -> calibrationDraft = updated },
                         onAddSpot = { nx, ny ->
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             viewModel.createSpotRoi(nx, ny)
@@ -302,7 +377,7 @@ fun LiveThermalScreen(
                     }
                 )
             }
-            CameraModeStrip(
+            if (activeDraft == null) CameraModeStrip(
                 currentMode = uiState.roiToolMode,
                 availableModes = if (isHikHwOsdBar) listOf(RoiToolMode.NONE, RoiToolMode.SPOT) else RoiToolMode.entries,
                 hasRois = uiState.rois.isNotEmpty(),
@@ -313,16 +388,105 @@ fun LiveThermalScreen(
                 onClearRois = viewModel::clearAllRois
             )
 
-            CameraBottomBar(
+            if (activeDraft != null) {
+                Text(str(if (distance == FusionDistance.FAR) R.string.fusion_align_far_hint else R.string.fusion_align_near_hint))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { calibrationDraft = null }) {
+                        Text(str(R.string.fusion_cancel_alignment))
+                    }
+                    Button(onClick = {
+                        preferences.saveFusionAlignment(profile, distance, activeDraft)
+                        alignment = activeDraft
+                        calibrationDraft = null
+                    }) {
+                        Text(str(R.string.fusion_save_alignment))
+                    }
+                }
+            } else if (canFuse) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    OutlinedButton(onClick = {
+                        if (fusionEnabled) {
+                            fusionEnabled = false
+                        } else if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                            fusionEnabled = true
+                        } else {
+                            cameraPermission.launch(Manifest.permission.CAMERA)
+                        }
+                    }) {
+                        Text(str(if (fusionEnabled) R.string.action_fusion_off else R.string.action_fusion_on))
+                    }
+                    if (fusionEnabled) {
+                        val opacityLabel = str(R.string.label_fusion_opacity)
+                        Slider(
+                            value = thermalOpacity,
+                            onValueChange = { thermalOpacity = it },
+                            modifier = Modifier.weight(1f).semantics { contentDescription = opacityLabel }
+                        )
+                    }
+                }
+                if (fusionEnabled) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilterChip(
+                            selected = distance == FusionDistance.FAR,
+                            onClick = { distance = FusionDistance.FAR },
+                            label = { Text(str(R.string.fusion_far)) }
+                        )
+                        FilterChip(
+                            selected = distance == FusionDistance.NEAR,
+                            onClick = { distance = FusionDistance.NEAR },
+                            label = { Text(str(R.string.fusion_near)) }
+                        )
+                        OutlinedButton(
+                            enabled = visibleFrame != null && !uiState.isPaused,
+                            onClick = { calibrationDraft = alignment ?: FusionAlignment() }
+                        ) {
+                            Text(str(if (alignment == null) R.string.fusion_align else R.string.fusion_realign))
+                        }
+                    }
+                }
+            }
+
+            if (activeDraft == null) CameraBottomBar(
                 uiState = uiState,
                 onGallery = { viewModel.navigateTo(AppScreen.GALLERY) },
                 onTogglePause = {
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    if (!uiState.isPaused && visibleFrame?.isRecent() != true) visibleFrame = null
                     viewModel.togglePause()
                 },
                 onCapture = {
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    viewModel.captureSnapshot()
+                    val capture: (() -> Unit)? = if (canFuse && fusionEnabled) {
+                        val visible = visibleFrame
+                        if (visible == null || (!uiState.isPaused && !visible.isRecent())) {
+                            viewModel.showBannerRes(R.string.msg_fusion_wait_camera)
+                            null
+                        } else {
+                            val captureAlignment = alignment ?: FusionAlignment()
+                            val captureOpacity = thermalOpacity
+                            val savePair = {
+                                viewModel.captureFusionSnapshot(uiState, visible.bitmap, captureAlignment, captureOpacity)
+                            }
+                            savePair
+                        }
+                    } else viewModel::captureSnapshot
+
+                    if (capture != null) {
+                        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
+                            ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED
+                        ) {
+                            pendingCapture = capture
+                            storagePermission.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                        } else {
+                            capture()
+                        }
+                    }
                 },
                 onFfc = {
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -578,6 +742,7 @@ private fun CameraBottomBar(
     onPalette: () -> Unit
 ) {
     val shutterInteraction = remember { MutableInteractionSource() }
+    val shutterLabel = str(R.string.cd_capture)
     val shutterPressed by shutterInteraction.collectIsPressedAsState()
     val shutterScale by animateFloatAsState(
         targetValue = if (shutterPressed) 0.90f else 1.0f,
@@ -609,9 +774,11 @@ private fun CameraBottomBar(
                 .padding(5.dp)
                 .clip(CircleShape)
                 .background(ThermalTextPrimary)
+                .semantics { contentDescription = shutterLabel }
                 .clickable(
                     interactionSource = shutterInteraction,
                     indication = null,
+                    role = Role.Button,
                     onClick = onCapture
                 )
         )

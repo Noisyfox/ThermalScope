@@ -1,10 +1,12 @@
 package com.thermalscope.app.ui.components
 
+import android.graphics.Bitmap
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,6 +23,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -30,6 +33,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -37,6 +43,8 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import com.thermalscope.app.thermal.FusionAlignment
+import com.thermalscope.app.thermal.FusionRenderer
 import androidx.compose.ui.unit.sp
 import com.thermalscope.app.R
 import com.thermalscope.app.protocol.PlanckRadiometry
@@ -69,12 +77,18 @@ fun ThermalCanvasView(
     onAddSpot: (Float, Float) -> Unit,
     onAddLine: (Float, Float, Float, Float) -> Unit,
     onAddRect: (Float, Float, Float, Float) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    visibleFrame: Bitmap? = null,
+    thermalOpacity: Float = 0.55f,
+    fusionAlignment: FusionAlignment = FusionAlignment(),
+    onCalibrateFusion: ((FusionAlignment) -> Unit)? = null
 ) {
     val aspect = (frame.width.toFloat() / frame.height.toFloat()).coerceIn(0.45f, 2.2f)
     var canvasSize by remember { mutableStateOf(IntSize.Zero) }
     var dragStart by remember { mutableStateOf<Offset?>(null) }
     var dragEnd by remember { mutableStateOf<Offset?>(null) }
+    val currentAlignment by rememberUpdatedState(fusionAlignment)
+    val updateAlignment by rememberUpdatedState(onCalibrateFusion)
 
     Box(
         modifier = modifier
@@ -138,12 +152,37 @@ fun ThermalCanvasView(
                     }
                 }
         ) {
-            Image(
-                bitmap = frame.bitmap.asImageBitmap(),
-                contentDescription = "实时热成像画面",
-                contentScale = ContentScale.FillBounds,
-                modifier = Modifier.fillMaxSize()
-            )
+            if (visibleFrame != null) {
+                val renderer = remember { FusionRenderer() }
+                val calibrating = onCalibrateFusion != null
+                val gestureModifier = if (calibrating) {
+                    Modifier.testTag("fusion_calibration").pointerInput(Unit) {
+                        var alignment = currentAlignment
+                        detectTransformGestures { centroid, pan, zoom, _ ->
+                            alignment = alignment.moveThermal(
+                                centroid.x / size.width, centroid.y / size.height,
+                                pan.x / size.width, pan.y / size.height, zoom
+                            )
+                            updateAlignment?.invoke(alignment)
+                        }
+                    }
+                } else Modifier.testTag("fusion_preview")
+                Canvas(Modifier.fillMaxSize().then(gestureModifier)) {
+                    drawIntoCanvas { canvas ->
+                        renderer.draw(
+                            canvas.nativeCanvas, size.width, size.height,
+                            frame.bitmap, visibleFrame, fusionAlignment, thermalOpacity, calibrating
+                        )
+                    }
+                }
+            } else {
+                Image(
+                    bitmap = frame.bitmap.asImageBitmap(),
+                    contentDescription = "实时热成像画面",
+                    contentScale = ContentScale.FillBounds,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
 
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val w = size.width

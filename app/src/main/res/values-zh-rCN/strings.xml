@@ -1,5 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="action_fusion_on">融合</string>
+    <string name="action_fusion_off">纯热像</string>
+    <string name="label_fusion_opacity">热图不透明度</string>
+    <string name="fusion_far">远扫</string>
+    <string name="fusion_near">近看</string>
+    <string name="fusion_align">校准</string>
+    <string name="fusion_realign">重新校准</string>
+    <string name="fusion_save_alignment">保存校准</string>
+    <string name="msg_fusion_wait_camera">请等手机后摄恢复画面后再拍摄融合照片。</string>
+    <string name="msg_fusion_wait_thermal">请等热像仪更新测温数据后再拍摄融合照片。</string>
+    <string name="msg_fusion_pair_saved">已保存热像图和融合图。</string>
+    <string name="msg_photo_storage_permission">当前 Android 版本需要存储权限才能保存照片。</string>
+    <string name="fusion_cancel_alignment">取消</string>
+    <string name="fusion_align_far_hint">在平时扫视整机的位置，拖动或双指缩放热图，使它与手机画面对齐。</string>
+    <string name="fusion_align_near_hint">在平时靠近确认部件的位置，拖动或双指缩放热图，使它与手机画面对齐。</string>
+    <string name="msg_fusion_permission">融合显示需要相机权限才能使用手机摄像头。</string>
+    <string name="msg_fusion_camera_unavailable">手机后置摄像头不可用。</string>
     <string name="app_name">热成像仪</string>
 
     <!-- 状态与顶栏 -->
