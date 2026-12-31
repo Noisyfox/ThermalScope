@@ -32,6 +32,14 @@
     <string name="action_fusion_on">Fusion</string>
     <string name="action_fusion_off">Thermal only</string>
     <string name="label_fusion_opacity">Thermal opacity</string>
+    <string name="fusion_far">Far scan</string>
+    <string name="fusion_near">Close look</string>
+    <string name="fusion_align">Align</string>
+    <string name="fusion_realign">Realign</string>
+    <string name="fusion_save_alignment">Save alignment</string>
+    <string name="fusion_cancel_alignment">Cancel</string>
+    <string name="fusion_align_far_hint">At your usual scanning distance, drag or pinch the thermal image to align it with the phone camera.</string>
+    <string name="fusion_align_near_hint">At your usual close inspection distance, drag or pinch the thermal image to align it with the phone camera.</string>
     <string name="msg_fusion_permission">Camera permission is needed to show the phone camera in fusion mode.</string>
     <string name="msg_fusion_camera_unavailable">The phone’s rear camera is unavailable.</string>
     <string name="action_freeze">Freeze</string>

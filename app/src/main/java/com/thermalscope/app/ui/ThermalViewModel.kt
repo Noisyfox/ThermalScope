@@ -88,6 +88,7 @@ data class ThermalUiState(
     val rois: List<RoiShape> = emptyList(),
     val roiMeasurements: List<RoiMeasurement> = emptyList(),
     val renderedFrame: RenderedThermalFrame? = null,
+    val thermalSourceId: String? = null,
     val fps: Float = 0f,
     val statusBanner: String? = null,
     val captureFlashTick: Long = 0L,
@@ -349,15 +350,17 @@ class ThermalViewModel(application: Application) : AndroidViewModel(application)
 
     fun onUsbDeviceReady(device: UsbDevice, force: Boolean = false) {
         stopDemoMode()
+        val serial = runCatching { device.serialNumber }.getOrNull().orEmpty()
+        val sourceId = "usb_${device.vendorId}_${device.productId}_$serial"
         if (hikmicroDriver.isSupportedDevice(device)) {
             driver.disconnect()
             activeVendor = ActiveCameraVendor.HIKMICRO
-            _uiState.update { it.copy(isHikmicroActive = true) }
+            _uiState.update { it.copy(isHikmicroActive = true, thermalSourceId = sourceId) }
             hikmicroDriver.connect(device, force = force)
         } else {
             hikmicroDriver.disconnect()
             activeVendor = ActiveCameraVendor.MAGNITY
-            _uiState.update { it.copy(isHikmicroActive = false) }
+            _uiState.update { it.copy(isHikmicroActive = false, thermalSourceId = sourceId) }
             driver.connect(device)
         }
     }
@@ -368,7 +371,7 @@ class ThermalViewModel(application: Application) : AndroidViewModel(application)
             hikmicroDriver.disconnect()
             if (activeVendor == ActiveCameraVendor.HIKMICRO) {
                 activeVendor = ActiveCameraVendor.NONE
-                _uiState.update { it.copy(isHikmicroActive = false) }
+                _uiState.update { it.copy(isHikmicroActive = false, thermalSourceId = null) }
             }
             showBannerRes(R.string.msg_usb_detached)
         } else if (driver.isSupportedDevice(device)) {
@@ -376,6 +379,7 @@ class ThermalViewModel(application: Application) : AndroidViewModel(application)
             driver.disconnect()
             if (activeVendor == ActiveCameraVendor.MAGNITY) {
                 activeVendor = ActiveCameraVendor.NONE
+                _uiState.update { it.copy(thermalSourceId = null) }
             }
             showBannerRes(R.string.msg_usb_detached)
         }

@@ -3,6 +3,8 @@ package com.thermalscope.app.storage
 import android.content.Context
 import com.thermalscope.app.thermal.AlarmConfig
 import com.thermalscope.app.thermal.CorrectionParams
+import com.thermalscope.app.thermal.FusionAlignment
+import com.thermalscope.app.thermal.FusionDistance
 import com.thermalscope.app.thermal.ImageTransform
 import com.thermalscope.app.thermal.TemperatureUnit
 import com.thermalscope.app.thermal.ThermalPalette
@@ -62,6 +64,20 @@ class ThermalPreferences(context: Context) {
             .putBoolean("flip_h", n.flipHorizontal)
             .putBoolean("flip_v", n.flipVertical)
             .apply()
+    }
+
+    fun loadFusionAlignment(profile: String, distance: FusionDistance): FusionAlignment? {
+        val parts = prefs.getString("fusion_${profile}_${distance.name}", null)?.split(',') ?: return null
+        if (parts.size != 3) return null
+        val offsetX = parts[0].toFloatOrNull()?.takeIf { it.isFinite() } ?: return null
+        val offsetY = parts[1].toFloatOrNull()?.takeIf { it.isFinite() } ?: return null
+        val scale = parts[2].toFloatOrNull()?.takeIf { it in 0.2f..5f } ?: return null
+        return FusionAlignment(offsetX, offsetY, scale)
+    }
+
+    fun saveFusionAlignment(profile: String, distance: FusionDistance, alignment: FusionAlignment) {
+        val encoded = "${alignment.offsetX},${alignment.offsetY},${alignment.scale}"
+        prefs.edit().putString("fusion_${profile}_${distance.name}", encoded).apply()
     }
 
     fun loadAlarm(): AlarmConfig = AlarmConfig(

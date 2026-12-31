@@ -6,6 +6,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,6 +23,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -77,12 +79,16 @@ fun ThermalCanvasView(
     onAddRect: (Float, Float, Float, Float) -> Unit,
     modifier: Modifier = Modifier,
     visibleFrame: Bitmap? = null,
-    thermalOpacity: Float = 0.55f
+    thermalOpacity: Float = 0.55f,
+    fusionAlignment: FusionAlignment = FusionAlignment(),
+    onCalibrateFusion: ((FusionAlignment) -> Unit)? = null
 ) {
     val aspect = (frame.width.toFloat() / frame.height.toFloat()).coerceIn(0.45f, 2.2f)
     var canvasSize by remember { mutableStateOf(IntSize.Zero) }
     var dragStart by remember { mutableStateOf<Offset?>(null) }
     var dragEnd by remember { mutableStateOf<Offset?>(null) }
+    val currentAlignment by rememberUpdatedState(fusionAlignment)
+    val updateAlignment by rememberUpdatedState(onCalibrateFusion)
 
     Box(
         modifier = modifier
@@ -148,11 +154,24 @@ fun ThermalCanvasView(
         ) {
             if (visibleFrame != null) {
                 val renderer = remember { FusionRenderer() }
-                Canvas(Modifier.fillMaxSize().testTag("fusion_preview")) {
+                val calibrating = onCalibrateFusion != null
+                val gestureModifier = if (calibrating) {
+                    Modifier.testTag("fusion_calibration").pointerInput(Unit) {
+                        var alignment = currentAlignment
+                        detectTransformGestures { centroid, pan, zoom, _ ->
+                            alignment = alignment.moveThermal(
+                                centroid.x / size.width, centroid.y / size.height,
+                                pan.x / size.width, pan.y / size.height, zoom
+                            )
+                            updateAlignment?.invoke(alignment)
+                        }
+                    }
+                } else Modifier.testTag("fusion_preview")
+                Canvas(Modifier.fillMaxSize().then(gestureModifier)) {
                     drawIntoCanvas { canvas ->
                         renderer.draw(
                             canvas.nativeCanvas, size.width, size.height,
-                            frame.bitmap, visibleFrame, FusionAlignment(), thermalOpacity
+                            frame.bitmap, visibleFrame, fusionAlignment, thermalOpacity, calibrating
                         )
                     }
                 }

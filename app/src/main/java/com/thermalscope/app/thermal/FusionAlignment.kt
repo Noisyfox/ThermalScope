@@ -1,5 +1,7 @@
 package com.thermalscope.app.thermal
 
+enum class FusionDistance { FAR, NEAR }
+
 /** 可见光中心相对于热图中心的偏移，以热图的宽、高为单位。 */
 data class FusionAlignment(
     val offsetX: Float = 0f,
@@ -19,6 +21,13 @@ data class FusionAlignment(
         )
     }
 
+    fun thermalCalibrationBounds(): FusionBounds {
+        val halfSize = 0.5f / scale
+        val centerX = 0.5f - offsetX / scale
+        val centerY = 0.5f - offsetY / scale
+        return FusionBounds(centerX - halfSize, centerY - halfSize, centerX + halfSize, centerY + halfSize)
+    }
+
     /** 校准界面拖动热图，保存其逆变换，以便后续渲染继续使用热图坐标。 */
     fun moveThermal(
         anchorX: Float,
@@ -28,10 +37,9 @@ data class FusionAlignment(
         zoom: Float
     ): FusionAlignment {
         val nextScale = (scale / zoom).coerceIn(0.2f, 5f)
-        val ratio = nextScale / scale
         return FusionAlignment(
-            offsetX = anchorX + (0.5f + offsetX - anchorX - panX) * ratio - 0.5f,
-            offsetY = anchorY + (0.5f + offsetY - anchorY - panY) * ratio - 0.5f,
+            offsetX = offsetX + (scale - nextScale) * (anchorX - 0.5f) - nextScale * panX,
+            offsetY = offsetY + (scale - nextScale) * (anchorY - 0.5f) - nextScale * panY,
             scale = nextScale
         )
     }

@@ -17,27 +17,33 @@ internal class FusionRenderer {
         thermal: Bitmap,
         visible: Bitmap,
         alignment: FusionAlignment,
-        thermalOpacity: Float
+        thermalOpacity: Float,
+        calibrating: Boolean = false
     ) {
         val full = RectF(0f, 0f, width, height)
-        val visibleBounds = alignment.visibleBounds(
-            visible.width.toFloat() / visible.height,
-            thermal.width.toFloat() / thermal.height
-        )
-        val overlap = visibleBounds.overlap()
+        val visibleAspect = visible.width.toFloat() / visible.height
+        val thermalAspect = thermal.width.toFloat() / thermal.height
         paint.alpha = 255
+        if (calibrating) {
+            val reference = FusionAlignment().visibleBounds(visibleAspect, thermalAspect)
+            canvas.drawBitmap(visible, null, reference.toRect(width, height), paint)
+            paint.alpha = (thermalOpacity * 255).roundToInt()
+            canvas.drawBitmap(thermal, null, alignment.thermalCalibrationBounds().toRect(width, height), paint)
+            return
+        }
+        val visibleBounds = alignment.visibleBounds(visibleAspect, thermalAspect)
+        val overlap = visibleBounds.overlap()
         canvas.drawBitmap(thermal, null, full, paint)
         if (overlap != null && thermalOpacity < 1f) {
             val saved = canvas.save()
             canvas.clipRect(overlap.left * width, overlap.top * height, overlap.right * width, overlap.bottom * height)
-            val visibleRect = RectF(
-                visibleBounds.left * width, visibleBounds.top * height,
-                visibleBounds.right * width, visibleBounds.bottom * height
-            )
-            canvas.drawBitmap(visible, null, visibleRect, paint)
+            canvas.drawBitmap(visible, null, visibleBounds.toRect(width, height), paint)
             paint.alpha = (thermalOpacity * 255).roundToInt()
             canvas.drawBitmap(thermal, null, full, paint)
             canvas.restoreToCount(saved)
         }
     }
+
+    private fun FusionBounds.toRect(width: Float, height: Float) =
+        RectF(left * width, top * height, right * width, bottom * height)
 }
