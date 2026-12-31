@@ -1,6 +1,7 @@
 package com.thermalscope.app.storage
 
 import android.app.RecoverableSecurityException
+import android.content.ContentProviderOperation
 import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
@@ -16,6 +17,8 @@ import android.os.Environment
 import android.provider.MediaStore
 import com.thermalscope.app.protocol.PlanckRadiometry
 import com.thermalscope.app.thermal.CapturedPhoto
+import com.thermalscope.app.thermal.FusionAlignment
+import com.thermalscope.app.thermal.FusionRenderer
 import com.thermalscope.app.thermal.RenderedThermalFrame
 import com.thermalscope.app.thermal.RoiMeasurement
 import com.thermalscope.app.thermal.RoiShape
@@ -23,9 +26,12 @@ import com.thermalscope.app.thermal.TemperatureUnit
 import com.thermalscope.app.thermal.ThermalPalette
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.IOException
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.UUID
 
 /**
  * 基于 Android MediaStore 的热成像图片保存与相册管理器 (完全兼容 Android 10-16 分区存储，无需旧存储权限)
@@ -33,7 +39,6 @@ import java.util.Locale
 object ThermalMediaStore {
 
     private const val ALBUM_SUBDIR = "Pictures/ThermalScope"
-    private val fileFmt = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US)
 
     /**
      * 将当前热成像画面合成高清带温标色条与最高/最低温标注的图片，写入系统相册
@@ -65,39 +70,89 @@ object ThermalMediaStore {
         return@withContext writeBitmapToGallery(context, scaled)
     }
 
-    private fun writeBitmapToGallery(context: Context, bitmap: Bitmap): Uri? {
-        val fileName = "IR_${fileFmt.format(Date())}.jpg"
-        val resolver = context.contentResolver
-
-        val values = ContentValues().apply {
-            put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
-            put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                put(MediaStore.Images.Media.RELATIVE_PATH, ALBUM_SUBDIR)
-                put(MediaStore.Images.Media.IS_PENDING, 1)
+    suspend fun saveFusionPair(
+        context: Context,
+        frame: RenderedThermalFrame,
+        visible: Bitmap,
+        alignment: FusionAlignment,
+        thermalOpacity: Float,
+        palette: ThermalPalette,
+        unit: TemperatureUnit,
+        roiMeasurements: List<RoiMeasurement>,
+        emissivity: Float,
+        showCenterCross: Boolean,
+        includeScale: Boolean
+    ): Boolean = withContext(Dispatchers.IO) {
+        val (width, height) = computeAspectPreservingSize(frame.width, frame.height)
+        val fused = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        try {
+            FusionRenderer().draw(Canvas(fused), width.toFloat(), height.toFloat(), frame.bitmap, visible, alignment, thermalOpacity)
+            val thermal = composeAnnotatedBitmap(
+                frame, palette, unit, roiMeasurements, emissivity, showCenterCross, includeScale
+            )
+            try {
+                val pairId = "${timestamp()}_${UUID.randomUUID().toString().take(8)}"
+                writeBitmapsToGallery(context, "IR_$pairId.jpg" to thermal, "Fusion_$pairId.jpg" to fused) != null
+            } finally {
+                thermal.recycle()
             }
-        }
-
-        val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: run {
-            bitmap.recycle()
-            return null
-        }
-        return try {
-            resolver.openOutputStream(uri)?.use { os ->
-                bitmap.compress(Bitmap.CompressFormat.JPEG, 94, os)
-            }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                val done = ContentValues().apply {
-                    put(MediaStore.Images.Media.IS_PENDING, 0)
-                }
-                resolver.update(uri, done, null, null)
-            }
-            uri
-        } catch (_: Exception) {
-            resolver.delete(uri, null, null)
-            null
         } finally {
-            bitmap.recycle()
+            fused.recycle()
+        }
+    }
+
+    private fun timestamp() = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+
+    private fun writeBitmapToGallery(context: Context, bitmap: Bitmap): Uri? = try {
+        writeBitmapsToGallery(context, "IR_${timestamp()}.jpg" to bitmap)?.single()
+    } finally {
+        bitmap.recycle()
+    }
+
+    private fun writeBitmapsToGallery(context: Context, vararg photos: Pair<String, Bitmap>): List<Uri>? {
+        val resolver = context.contentResolver
+        val pending = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+        val inserted = mutableListOf<Uri>()
+
+        return try {
+            for ((fileName, bitmap) in photos) {
+                val values = ContentValues().apply {
+                    put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
+                    put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+                    if (pending) {
+                        put(MediaStore.Images.Media.RELATIVE_PATH, ALBUM_SUBDIR)
+                        put(MediaStore.Images.Media.IS_PENDING, 1)
+                    } else {
+                        @Suppress("DEPRECATION")
+                        val folder = File(Environment.getExternalStorageDirectory(), ALBUM_SUBDIR)
+                        if (!folder.isDirectory && !folder.mkdirs() && !folder.isDirectory) {
+                            throw IOException("Could not create the thermal album")
+                        }
+                        @Suppress("DEPRECATION")
+                        put(MediaStore.Images.Media.DATA, File(folder, fileName).absolutePath)
+                    }
+                }
+                val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                    ?: throw IOException("Could not create $fileName")
+                inserted.add(uri)
+                val written = resolver.openOutputStream(uri)?.use { stream ->
+                    bitmap.compress(Bitmap.CompressFormat.JPEG, 94, stream)
+                }
+                if (written != true) throw IOException("Could not write $fileName")
+            }
+            if (pending) {
+                val publish = inserted.mapTo(ArrayList()) { uri ->
+                    ContentProviderOperation.newUpdate(uri)
+                        .withValue(MediaStore.Images.Media.IS_PENDING, 0)
+                        .withExpectedCount(1)
+                        .build()
+                }
+                resolver.applyBatch(MediaStore.AUTHORITY, publish)
+            }
+            inserted
+        } catch (_: Exception) {
+            inserted.forEach { uri -> runCatching { resolver.delete(uri, null, null) } }
+            null
         }
     }
 
@@ -195,7 +250,8 @@ object ThermalMediaStore {
         unit: TemperatureUnit,
         rois: List<RoiMeasurement>,
         emissivity: Float,
-        showCenterCross: Boolean
+        showCenterCross: Boolean,
+        includeScale: Boolean = true
     ): Bitmap {
         val (outW, outH) = computeAspectPreservingSize(frame.width, frame.height, longEdge = 1280)
         val result = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
@@ -210,9 +266,6 @@ object ThermalMediaStore {
         val barH = (outH * 0.62f).toInt()
         val barLeft = outW - barW - 28
         val barTop = (outH - barH) / 2
-        val barBmp = palette.createColorBarBitmap(barW, barH, vertical = true)
-        canvas.drawBitmap(barBmp, barLeft.toFloat(), barTop.toFloat(), null)
-        barBmp.recycle()
 
         val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
@@ -224,18 +277,13 @@ object ThermalMediaStore {
         }
 
         // 温标上下限文字
-        canvas.drawText(
-            PlanckRadiometry.formatTemp(frame.displayMaxC, unit),
-            barLeft - 72f,
-            barTop - 12f,
-            textPaint
-        )
-        canvas.drawText(
-            PlanckRadiometry.formatTemp(frame.displayMinC, unit),
-            barLeft - 72f,
-            barTop + barH + 34f,
-            textPaint
-        )
+        if (includeScale) {
+            val barBmp = palette.createColorBarBitmap(barW, barH, vertical = true)
+            canvas.drawBitmap(barBmp, barLeft.toFloat(), barTop.toFloat(), null)
+            barBmp.recycle()
+            canvas.drawText(PlanckRadiometry.formatTemp(frame.displayMaxC, unit), barLeft - 72f, barTop - 12f, textPaint)
+            canvas.drawText(PlanckRadiometry.formatTemp(frame.displayMinC, unit), barLeft - 72f, barTop + barH + 34f, textPaint)
+        }
 
         // 顶部状态条
         canvas.drawRect(0f, 0f, outW.toFloat(), 58f, bgPaint)

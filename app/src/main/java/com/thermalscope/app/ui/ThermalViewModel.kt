@@ -1,5 +1,4 @@
 package com.thermalscope.app.ui
-
 import android.app.Application
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -38,6 +37,7 @@ import com.thermalscope.app.thermal.CapturedPhoto
 import com.thermalscope.app.thermal.CorrectionParams
 import com.thermalscope.app.thermal.EnhancementConfig
 import com.thermalscope.app.thermal.ImageTransform
+import com.thermalscope.app.thermal.FusionAlignment
 import com.thermalscope.app.thermal.RenderedThermalFrame
 import com.thermalscope.app.thermal.RoiCalculator
 import com.thermalscope.app.thermal.RoiMeasurement
@@ -860,6 +860,41 @@ class ThermalViewModel(application: Application) : AndroidViewModel(application)
         _uiState.update { it.copy(currentScreen = screen, activeSheet = ActiveSheet.NONE) }
         if (screen == AppScreen.GALLERY) {
             refreshGallery()
+        }
+    }
+
+    internal fun captureFusionSnapshot(
+        state: ThermalUiState,
+        visible: Bitmap,
+        alignment: FusionAlignment,
+        thermalOpacity: Float
+    ) {
+        val frame = state.renderedFrame ?: return
+        if (frame.temperaturesC.isEmpty() || state.isFfcRunning) {
+            showBannerRes(R.string.msg_fusion_wait_thermal)
+            return
+        }
+        _uiState.update { it.copy(captureFlashTick = System.currentTimeMillis()) }
+        viewModelScope.launch {
+            val saved = ThermalMediaStore.saveFusionPair(
+                context = getApplication(),
+                frame = frame,
+                visible = visible,
+                alignment = alignment,
+                thermalOpacity = thermalOpacity,
+                palette = state.palette,
+                unit = state.unit,
+                roiMeasurements = state.roiMeasurements,
+                emissivity = state.correction.emissivity,
+                showCenterCross = state.showCenterCross,
+                includeScale = !state.isHikmicroActive
+            )
+            if (saved) {
+                showBannerRes(R.string.msg_fusion_pair_saved)
+                refreshGallery()
+            } else {
+                showBannerRes(R.string.msg_save_failed)
+            }
         }
     }
 

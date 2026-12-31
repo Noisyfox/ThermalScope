@@ -21,8 +21,12 @@ import androidx.lifecycle.Observer
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import java.util.concurrent.Executors
 
+internal data class VisibleFrame(val bitmap: Bitmap, val receivedAtMs: Long) {
+    fun isRecent(): Boolean = SystemClock.elapsedRealtime() - receivedAtMs <= 1_000L
+}
+
 @Composable
-internal fun VisibleCamera(onFrame: (Bitmap) -> Unit, onUnavailable: () -> Unit) {
+internal fun VisibleCamera(onFrame: (VisibleFrame) -> Unit, onUnavailable: () -> Unit) {
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
     val configuration = LocalConfiguration.current
@@ -64,7 +68,7 @@ internal fun VisibleCamera(onFrame: (Bitmap) -> Unit, onUnavailable: () -> Unit)
                 val upright = Bitmap.createBitmap(source, crop.left, crop.top, crop.width(), crop.height(), rotation, true)
                 if (upright !== source) source.recycle()
                 mainExecutor.execute {
-                    if (active) deliverFrame.value(upright) else upright.recycle()
+                    if (active) deliverFrame.value(VisibleFrame(upright, now)) else upright.recycle()
                 }
             } finally {
                 image.close()

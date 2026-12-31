@@ -2,7 +2,7 @@ package com.thermalscope.app.ui.screens
 
 import android.Manifest
 import android.content.pm.PackageManager
-import android.graphics.Bitmap
+import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -91,11 +91,14 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import com.thermalscope.app.R
 import com.thermalscope.app.protocol.ConnectionState
 import com.thermalscope.app.protocol.HikmicroHardwareOsdConfig
@@ -114,6 +117,7 @@ import com.thermalscope.app.ui.components.PaletteSheet
 import com.thermalscope.app.ui.components.ThermalCanvasView
 import com.thermalscope.app.ui.components.UnifiedSettingsSheet
 import com.thermalscope.app.ui.components.VisibleCamera
+import com.thermalscope.app.ui.components.VisibleFrame
 import com.thermalscope.app.ui.labelRes
 import com.thermalscope.app.ui.str
 import com.thermalscope.app.ui.theme.ThermalAccent
@@ -151,7 +155,7 @@ fun LiveThermalScreen(
     val sourceId = if (uiState.isDemoMode) "demo" else uiState.thermalSourceId
     val profile = "$sourceId/$orientation/$displayRotation/${frame?.width}x${frame?.height}/" +
         "${uiState.transform.normalized()}/${imageSettings.imageFlipStyle}/${imageSettings.corridorRotate}"
-    var visibleFrame by remember(profile) { mutableStateOf<Bitmap?>(null) }
+    var visibleFrame by remember(profile) { mutableStateOf<VisibleFrame?>(null) }
     var distance by rememberSaveable { mutableStateOf(FusionDistance.FAR) }
     var alignment by remember(profile, distance) { mutableStateOf(preferences.loadFusionAlignment(profile, distance)) }
     var calibrationDraft by remember(profile, distance) { mutableStateOf<FusionAlignment?>(null) }
@@ -160,7 +164,16 @@ fun LiveThermalScreen(
         fusionEnabled = granted
         if (!granted) viewModel.showBannerRes(R.string.msg_fusion_permission)
     }
+    var pendingCapture by remember { mutableStateOf<(() -> Unit)?>(null) }
+    val storagePermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        val capture = pendingCapture
+        pendingCapture = null
+        if (granted) capture?.invoke() else viewModel.showBannerRes(R.string.msg_photo_storage_permission)
+    }
 
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
+        if (!uiState.isPaused) visibleFrame = null
+    }
     LaunchedEffect(canFuse, fusionEnabled) {
         if (!canFuse || !fusionEnabled) {
             visibleFrame = null
@@ -232,7 +245,7 @@ fun LiveThermalScreen(
                         showTempOverlayChrome = !isHikHwOsd && activeDraft == null,
                         roiToolMode = if (activeDraft != null || (isHikHwOsd && uiState.roiToolMode != RoiToolMode.SPOT)) RoiToolMode.NONE else uiState.roiToolMode,
                         roiMeasurements = if (activeDraft == null) uiState.roiMeasurements else emptyList(),
-                        visibleFrame = visibleFrame.takeIf { canFuse && fusionEnabled },
+                        visibleFrame = visibleFrame?.bitmap.takeIf { canFuse && fusionEnabled },
                         thermalOpacity = if (activeDraft == null) thermalOpacity else 0.55f,
                         fusionAlignment = activeDraft ?: alignment ?: FusionAlignment(),
                         onCalibrateFusion = if (activeDraft == null) null else { updated -> calibrationDraft = updated },
@@ -444,11 +457,36 @@ fun LiveThermalScreen(
                 onGallery = { viewModel.navigateTo(AppScreen.GALLERY) },
                 onTogglePause = {
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    if (!uiState.isPaused && visibleFrame?.isRecent() != true) visibleFrame = null
                     viewModel.togglePause()
                 },
                 onCapture = {
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    viewModel.captureSnapshot()
+                    val capture: (() -> Unit)? = if (canFuse && fusionEnabled) {
+                        val visible = visibleFrame
+                        if (visible == null || (!uiState.isPaused && !visible.isRecent())) {
+                            viewModel.showBannerRes(R.string.msg_fusion_wait_camera)
+                            null
+                        } else {
+                            val captureAlignment = alignment ?: FusionAlignment()
+                            val captureOpacity = thermalOpacity
+                            val savePair = {
+                                viewModel.captureFusionSnapshot(uiState, visible.bitmap, captureAlignment, captureOpacity)
+                            }
+                            savePair
+                        }
+                    } else viewModel::captureSnapshot
+
+                    if (capture != null) {
+                        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
+                            ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED
+                        ) {
+                            pendingCapture = capture
+                            storagePermission.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                        } else {
+                            capture()
+                        }
+                    }
                 },
                 onFfc = {
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -704,6 +742,7 @@ private fun CameraBottomBar(
     onPalette: () -> Unit
 ) {
     val shutterInteraction = remember { MutableInteractionSource() }
+    val shutterLabel = str(R.string.cd_capture)
     val shutterPressed by shutterInteraction.collectIsPressedAsState()
     val shutterScale by animateFloatAsState(
         targetValue = if (shutterPressed) 0.90f else 1.0f,
@@ -735,9 +774,11 @@ private fun CameraBottomBar(
                 .padding(5.dp)
                 .clip(CircleShape)
                 .background(ThermalTextPrimary)
+                .semantics { contentDescription = shutterLabel }
                 .clickable(
                     interactionSource = shutterInteraction,
                     indication = null,
+                    role = Role.Button,
                     onClick = onCapture
                 )
         )

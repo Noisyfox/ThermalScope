@@ -25,10 +25,13 @@ internal class FusionRenderer {
         val thermalAspect = thermal.width.toFloat() / thermal.height
         paint.alpha = 255
         if (calibrating) {
+            val saved = canvas.save()
+            canvas.clipRect(full)
             val reference = FusionAlignment().visibleBounds(visibleAspect, thermalAspect)
             canvas.drawBitmap(visible, null, reference.toRect(width, height), paint)
             paint.alpha = (thermalOpacity * 255).roundToInt()
             canvas.drawBitmap(thermal, null, alignment.thermalCalibrationBounds().toRect(width, height), paint)
+            canvas.restoreToCount(saved)
             return
         }
         val visibleBounds = alignment.visibleBounds(visibleAspect, thermalAspect)

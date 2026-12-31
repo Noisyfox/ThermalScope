@@ -8,6 +8,10 @@
     <string name="fusion_align">校准</string>
     <string name="fusion_realign">重新校准</string>
     <string name="fusion_save_alignment">保存校准</string>
+    <string name="msg_fusion_wait_camera">请等手机后摄恢复画面后再拍摄融合照片。</string>
+    <string name="msg_fusion_wait_thermal">请等热像仪更新测温数据后再拍摄融合照片。</string>
+    <string name="msg_fusion_pair_saved">已保存热像图和融合图。</string>
+    <string name="msg_photo_storage_permission">当前 Android 版本需要存储权限才能保存照片。</string>
     <string name="fusion_cancel_alignment">取消</string>
     <string name="fusion_align_far_hint">在平时扫视整机的位置，拖动或双指缩放热图，使它与手机画面对齐。</string>
     <string name="fusion_align_near_hint">在平时靠近确认部件的位置，拖动或双指缩放热图，使它与手机画面对齐。</string>

@@ -37,6 +37,10 @@
     <string name="fusion_align">Align</string>
     <string name="fusion_realign">Realign</string>
     <string name="fusion_save_alignment">Save alignment</string>
+    <string name="msg_fusion_wait_camera">Wait for the rear camera to produce a frame before taking a fusion photo.</string>
+    <string name="msg_fusion_wait_thermal">Wait for the next thermal measurement before taking a fusion photo.</string>
+    <string name="msg_fusion_pair_saved">Thermal and fusion photos saved.</string>
+    <string name="msg_photo_storage_permission">Storage permission is needed to save photos on this version of Android.</string>
     <string name="fusion_cancel_alignment">Cancel</string>
     <string name="fusion_align_far_hint">At your usual scanning distance, drag or pinch the thermal image to align it with the phone camera.</string>
     <string name="fusion_align_near_hint">At your usual close inspection distance, drag or pinch the thermal image to align it with the phone camera.</string>
